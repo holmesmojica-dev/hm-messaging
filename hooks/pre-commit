@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+set -eu
+
+repository_root="$(git rev-parse --show-toplevel)"
+if ! command -v pwsh >/dev/null 2>&1; then
+    echo "PowerShell 7.2+ (pwsh) is required. Install it and add it to PATH; see README." >&2
+    exit 1
+fi
+
+exec pwsh -NoProfile -File "$repository_root/scripts/validate.ps1" -Staged

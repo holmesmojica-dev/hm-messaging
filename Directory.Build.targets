@@ -1,0 +1,12 @@
+<Project>
+    <Target Name="HmRestoreSonarWarningPolicy" AfterTargets="OverrideRoslynCodeAnalysisProperties">
+        <PropertyGroup>
+            <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+        </PropertyGroup>
+    </Target>
+
+    <Target Name="HmAssertCompilerWarningPolicy" BeforeTargets="CoreCompile">
+        <Error Condition="'$(TreatWarningsAsErrors)' != 'true'"
+               Text="HM compiler and analyzer warnings must remain errors. Do not disable the approved warning policy." />
+    </Target>
+</Project>

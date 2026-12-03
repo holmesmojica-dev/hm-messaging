@@ -1,0 +1,36 @@
+# Build and package output
+**/[Bb]in/
+**/[Oo]bj/
+artifacts/
+.artifacts/
+.sonarqube/
+*.nupkg
+*.snupkg
+*.binlog
+*.log
+
+# IDE and user-specific state
+.vs/
+.idea/
+.vscode/
+*.user
+*.rsuser
+*.suo
+*.sln.docstates
+
+# Test and coverage output
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+coverage*.xml
+coverage*.json
+
+# Local secrets and operating-system files
+.env
+.env.*
+!.env.example
+*.pfx
+*.publishsettings
+.DS_Store
+Thumbs.db

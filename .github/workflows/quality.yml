@@ -1,0 +1,131 @@
+name: Quality
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analysis-context:
+    name: Analysis Context
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require a trusted analysis context
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          ACTOR: ${{ github.actor }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          EVENT_REF: ${{ github.ref }}
+        run: |
+          if ($env:EVENT_NAME -notin @('pull_request', 'push') -or
+              ($env:EVENT_NAME -eq 'push' -and $env:EVENT_REF -ne 'refs/heads/main')) {
+            throw 'Unsupported analysis context. Only the configured PR and Main quality paths are allowed.'
+          }
+          if ($env:EVENT_NAME -eq 'pull_request' -and
+              ([string]::IsNullOrWhiteSpace($env:HEAD_REPOSITORY) -or
+               [string]::IsNullOrWhiteSpace($env:PR_AUTHOR) -or
+               $env:HEAD_REPOSITORY -ne $env:GITHUB_REPOSITORY -or
+               $env:ACTOR -eq 'dependabot[bot]' -or $env:PR_AUTHOR -eq 'dependabot[bot]')) {
+            throw 'Fork/Dependabot Sonar analysis requires an approved secure contribution policy. No analysis credential is exposed and the mandatory gate remains blocking. See docs/ci-quality.md.'
+          }
+          # This PR-editable guard is not an approval boundary. Repository credentials rely on
+          # the approved single-developer model: trusted write access and trusted workflow code.
+
+  dependency-review:
+    name: Dependency Review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Block dependency changes at moderate severity or higher
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+
+  quality:
+    name: Build, Test and Analyze
+    needs: analysis-context
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout the validated source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up the SDK selected by global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Run phase-specific quality and enforce SonarQube
+        env:
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          SONAR_REGION: ${{ vars.SONAR_REGION }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BRANCH: ${{ github.head_ref }}
+          PR_BASE: ${{ github.base_ref }}
+        run: |
+          $phase = if ($env:GITHUB_EVENT_NAME -eq 'pull_request') { 'PullRequest' } else { 'Main' }
+          ./scripts/ci.ps1 -Phase $phase
+          exit $LASTEXITCODE
+
+      - name: Preserve test, coverage and sanitized scanner diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quality-${{ github.event_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            TestResults/ci/coverage/**/*.xml
+            TestResults/ci/coverage/**/*.trx
+            artifacts/ci/sonar/end.log
+            artifacts/ci/sonar/verification.json
+          retention-days: 7
+          if-no-files-found: warn
+          include-hidden-files: false
+
+  quality-gate:
+    name: Quality Gate
+    if: always()
+    needs: [analysis-context, dependency-review, quality]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every applicable quality result
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CONTEXT_RESULT: ${{ needs.analysis-context.result }}
+          QUALITY_RESULT: ${{ needs.quality.result }}
+          DEPENDENCY_RESULT: ${{ needs.dependency-review.result }}
+        run: |
+          if ($env:CONTEXT_RESULT -ne 'success' -or $env:QUALITY_RESULT -ne 'success') {
+            throw 'Mandatory quality did not succeed. Failed, cancelled, missing, or skipped analysis cannot establish eligibility.'
+          }
+          $expectedDependency = if ($env:EVENT_NAME -eq 'pull_request') { 'success' } else { 'skipped' }
+          if ($env:DEPENDENCY_RESULT -ne $expectedDependency) {
+            throw 'The dependency review result does not match the required lifecycle policy.'
+          }
+          Write-Host 'All mandatory quality results passed for this checked-out commit. No release or publication was performed.'

@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Hm.Messaging/Hm.Messaging.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Hm.Messaging.Tests/Hm.Messaging.Tests.csproj" />
+  </Folder>
+</Solution>

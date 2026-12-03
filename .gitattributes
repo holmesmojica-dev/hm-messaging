@@ -1,0 +1,5 @@
+# Keep text in LF form in the index and working tree on every platform.
+* text=auto eol=lf
+
+# Preserve binary assets byte-for-byte.
+*.png binary
