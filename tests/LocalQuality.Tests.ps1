@@ -40,7 +40,7 @@ function Assert-FixtureCheck {
         throw "${Label}: expected $ExpectedExit, received $($result.ExitCode). $($result.ErrorText)"
     }
     $script:assertions++
-    Write-Host "PASS: $Label (exit $ExpectedExit)."
+    Write-Information -InformationAction Continue -MessageData "PASS: $Label (exit $ExpectedExit)."
 }
 
 function Get-FixtureSourceState {
@@ -69,7 +69,7 @@ function Assert-FixtureConsistency {
         throw "${Label}: validation changed source bytes or the Git index."
     }
     $script:assertions++
-    Write-Host "PASS: $Label (exit $ExpectedExit; source and index unchanged)."
+    Write-Information -InformationAction Continue -MessageData "PASS: $Label (exit $ExpectedExit; source and index unchanged)."
 }
 
 try {
@@ -148,7 +148,7 @@ try {
         throw 'Commit consistency failure modified the fixture source or index.'
     }
     $assertions++
-    Write-Host 'PASS: Commit consistency failure stops the pipeline before SDK/restore/format/build/tests (exit 1).'
+    Write-Information -InformationAction Continue -MessageData 'PASS: Commit consistency failure stops the pipeline before SDK/restore/format/build/tests (exit 1).'
     $null = Invoke-FixtureGit @('add', '--', 'src/First.cs')
 
     Write-FixtureText 'src/Other.cs' "// Unstaged change to a different file.`n"
@@ -207,7 +207,7 @@ try {
         throw 'Standalone working-tree validation was blocked by the commit-only consistency policy.'
     }
     $assertions++
-    Write-Host 'PASS: Standalone validation accepts unstaged edits and reaches its normal hygiene check.'
+    Write-Information -InformationAction Continue -MessageData 'PASS: Standalone validation accepts unstaged edits and reaches its normal hygiene check.'
     Remove-Item -LiteralPath (Join-Path $fixture 'working-tree-probe.txt')
     $null = Invoke-FixtureGit @('add', '--', 'src/First.cs')
 
@@ -226,7 +226,7 @@ try {
     if ($installed.ExitCode -ne 0 -or $again.ExitCode -ne 0 -or $hookPath.Text.Trim() -ne 'hooks' -or
         $preserved.Text.Trim() -ne 'preserve-me') { throw 'Hook installation was not idempotent or did not preserve unrelated configuration.' }
     $assertions++
-    Write-Host 'PASS: Hook preview, installation, idempotence, and preservation of unrelated Git settings.'
+    Write-Information -InformationAction Continue -MessageData 'PASS: Hook preview, installation, idempotence, and preservation of unrelated Git settings.'
 
     $null = Invoke-FixtureGit @('config', '--local', 'core.hooksPath', 'existing-hooks')
     $configBefore = (Get-FileHash -LiteralPath $configPath).Hash
@@ -235,13 +235,13 @@ try {
         throw 'Hook installer did not preserve the conflicting hook setup.'
     }
     $assertions++
-    Write-Host 'PASS: Conflicting hook setup is rejected without changes (exit 1).'
+    Write-Information -InformationAction Continue -MessageData 'PASS: Conflicting hook setup is rejected without changes (exit 1).'
 
     Write-FixtureText 'invalid.txt' "Fail before restore. `n"
     $baseline = Invoke-FixtureProcess pwsh @('-NoProfile', '-File', (Join-Path $fixture 'scripts/validate.ps1'))
     if ($baseline.ExitCode -ne 1 -or $baseline.Text.Contains('dotnet restore')) { throw 'Validation did not stop before restore on a source failure.' }
     $assertions++
-    Write-Host 'PASS: Local validation fails fast on source hygiene (exit 1).'
+    Write-Information -InformationAction Continue -MessageData 'PASS: Local validation fails fast on source hygiene (exit 1).'
 
     $sdkPath = Join-Path $fixture 'global.json'
     $sdkOriginal = [IO.File]::ReadAllBytes($sdkPath)
@@ -255,10 +255,10 @@ try {
         throw 'An unavailable SDK was not rejected before validation.'
     }
     $assertions++
-    Write-Host 'PASS: Unavailable SDK blocks validation before restore (exit 1).'
+    Write-Information -InformationAction Continue -MessageData 'PASS: Unavailable SDK blocks validation before restore (exit 1).'
 
     $caught = $false
-    Write-Host 'The next diagnostic is expected from a controlled native failure:'
+    Write-Information -InformationAction Continue -MessageData 'The next diagnostic is expected from a controlled native failure:'
     try { Invoke-QualityCommand pwsh @('-NoProfile', '-Command', 'exit 37') }
     catch {
         $caught = $true
@@ -266,11 +266,11 @@ try {
     }
     if (-not $caught) { throw 'A failed native command was silently accepted.' }
     $assertions++
-    Write-Host 'PASS: Native command failure preserves exit code 37.'
+    Write-Information -InformationAction Continue -MessageData 'PASS: Native command failure preserves exit code 37.'
     if (Test-Path -LiteralPath $sentinelIndex) { throw 'A fixture inherited the parent Git index environment.' }
     $assertions++
-    Write-Host 'PASS: Fixture commands isolate the Git environment inherited from hooks.'
-    Write-Host "Local quality infrastructure checks passed: $assertions. These are not functional messaging tests or coverage."
+    Write-Information -InformationAction Continue -MessageData 'PASS: Fixture commands isolate the Git environment inherited from hooks.'
+    Write-Information -InformationAction Continue -MessageData "Local quality infrastructure checks passed: $assertions. These are not functional messaging tests or coverage."
 }
 catch {
     [Console]::Error.WriteLine("Infrastructure check failed: $($_.Exception.Message)")

@@ -19,7 +19,7 @@ try {
         Invoke-QualityTests -Root $root -CollectCoverage:$CollectCoverage
     }
     finally { Pop-Location }
-    Write-Host 'Local quality validation passed, including test execution.'
+    Write-Information -InformationAction Continue -MessageData 'Local quality validation passed, including test execution.'
     exit 0
 }
 catch { exit (Write-QualityFailure $_) }

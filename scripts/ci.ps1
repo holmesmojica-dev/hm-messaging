@@ -16,7 +16,7 @@ try {
     try {
         if ($CheckConfiguration) {
             Assert-SonarConfiguration
-            Write-Host 'Configuration values are present only. Credential authorization, repository trust assumptions, remote analysis, and Quality Gate were not verified.'
+            Write-Information -InformationAction Continue -MessageData 'Configuration values are present only. Credential authorization, repository trust assumptions, remote analysis, and Quality Gate were not verified.'
         }
         else { Invoke-CiQuality -Root $root -Phase $Phase }
     }

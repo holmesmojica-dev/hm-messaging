@@ -19,7 +19,7 @@ try {
         if (-not $IsWindows) { Invoke-QualityCommand chmod @('+x', $hook) }
         $configured = Invoke-CapturedCommand git @('config', '--local', 'core.hooksPath', 'hooks') $root
         if ($configured.ExitCode -ne 0) { throw 'Unable to configure repository-local core.hooksPath.' }
-        Write-Host 'Pre-commit enabled: git config --local core.hooksPath hooks. Other Git settings were preserved.'
+        Write-Information -InformationAction Continue -MessageData 'Pre-commit enabled: git config --local core.hooksPath hooks. Other Git settings were preserved.'
     }
     exit 0
 }

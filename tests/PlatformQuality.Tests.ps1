@@ -42,7 +42,7 @@ function Assert-Check {
     param([bool]$Condition, [string]$Label)
     if (-not $Condition) { throw "Platform regression failed: $Label" }
     $script:assertions++
-    Write-Host "PASS: $Label."
+    Write-Information -InformationAction Continue -MessageData "PASS: $Label."
 }
 
 function Assert-Rejected {
@@ -170,7 +170,7 @@ try {
     else {
         Assert-Rejected { Get-QualityRepositoryRoot } 'Linux repository-root comparison requires exact path casing'
     }
-    Write-Host "Platform quality checks passed: $assertions on $([Runtime.InteropServices.RuntimeInformation]::OSDescription). No SDK, functional tests, or remote analysis were executed by these fixtures."
+    Write-Information -InformationAction Continue -MessageData "Platform quality checks passed: $assertions on $([Runtime.InteropServices.RuntimeInformation]::OSDescription). No SDK, functional tests, or remote analysis were executed by these fixtures."
 }
 catch {
     [Console]::Error.WriteLine("Platform quality checks failed: $($_.Exception.Message)")

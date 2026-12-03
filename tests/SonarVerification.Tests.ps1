@@ -23,7 +23,7 @@ function Assert-Check {
     param([bool]$Condition, [string]$Label)
     if (-not $Condition) { throw "Structured verification regression failed: $Label" }
     $script:assertions++
-    Write-Host "PASS: $Label."
+    Write-Information -InformationAction Continue -MessageData "PASS: $Label."
 }
 
 function Assert-Rejected {
@@ -155,7 +155,9 @@ try {
     Set-Responses @($task, $gate)
     Assert-Rejected { Complete-Fixture } 'Coverage warnings on the current Compute Engine task are blocking'
     Set-Responses @((New-TaskResponse 'PENDING'), (New-TaskResponse), $gate)
-    $verified = Complete-Fixture
+    $verificationValues = @(Complete-Fixture)
+    Assert-Check ($verificationValues.Count -eq 1 -and $verificationValues[0] -is [pscustomobject]) 'Refactored submission, task, and timestamp helpers return one structured verification result'
+    $verified = $verificationValues[0]
     Assert-Check ($verified.analysisId -eq 'analysis-current' -and $verified.ceTaskId -eq 'task-current') 'Pending work completes only for the exact submitted task and resulting analysis'
     $paths = & $module { $script:ApiPaths.ToArray() }
     Assert-Check ($paths[-1] -ceq '/api/qualitygates/project_status?analysisId=analysis-current') 'Quality Gate request is scoped to the returned analysis ID, never latest project status'
@@ -200,7 +202,7 @@ try {
         }
     }
     Assert-Rejected { Invoke-SonarScanner -Root $fixture -Step end -Token $token } 'Failed native analysis submission preserves exit code 54' 54
-    Write-Host "Structured Sonar checks passed: $assertions. All metadata/API responses were simulated; no remote analysis or meaningful coverage was performed."
+    Write-Information -InformationAction Continue -MessageData "Structured Sonar checks passed: $assertions. All metadata/API responses were simulated; no remote analysis or meaningful coverage was performed."
 }
 catch {
     [Console]::Error.WriteLine("Structured verification checks failed: $($_.Exception.Message)")

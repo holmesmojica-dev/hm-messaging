@@ -22,14 +22,14 @@ function Invoke-SonarScanner {
         [string[]]$Arguments = @()
     )
 
-    Write-Host "==> SonarScanner $Step (authentication argument redacted)"
+    Write-Information -InformationAction Continue -MessageData "==> SonarScanner $Step (authentication argument redacted)"
     $directory = Join-Path $Root 'artifacts/ci/sonar'
     New-Item -ItemType Directory -Path $directory -Force | Out-Null
     $scannerArguments = @('tool', 'run', 'dotnet-sonarscanner', '--', $Step) + $Arguments + "/d:sonar.token=$Token"
     try { $result = Invoke-CapturedCommand dotnet $scannerArguments $Root }
     catch { throw 'SonarScanner process could not be executed. Check the pinned tool installation; authentication arguments are not logged.' }
     $log = ($result.Text + $result.ErrorText).Replace($Token, '***')
-    Write-Host $log
+    Write-Information -InformationAction Continue -MessageData $log
     if ($Step -eq 'end') {
         [IO.File]::WriteAllText((Join-Path $directory 'end.log'), $log, [Text.UTF8Encoding]::new($false))
     }
@@ -96,15 +96,8 @@ function Get-CiSourceRevision {
     return $revision.Text.Trim()
 }
 
-function Complete-SonarAnalysis {
-    param(
-        [Parameter(Mandatory)][string]$Root,
-        [Parameter(Mandatory)][string]$Token,
-        [Parameter(Mandatory)][string]$Log,
-        [Parameter(Mandatory)][string]$Revision,
-        [DateTimeOffset]$NotBefore = [DateTimeOffset]::UtcNow,
-        [ValidateRange(1, 600)][int]$TimeoutSeconds = 120
-    )
+function Read-SonarSubmission {
+    param([string]$Root)
 
     $metadataPath = Join-Path $Root 'artifacts/ci/sonar/report-task.txt'
     if (-not (Test-Path -LiteralPath $metadataPath -PathType Leaf)) { throw 'Analysis submission metadata is missing; scanner exit zero is insufficient.' }
@@ -120,32 +113,59 @@ function Complete-SonarAnalysis {
         $metadata['ceTaskId'] -notmatch '^[A-Za-z0-9_-]+$') {
         throw 'Scanner metadata does not identify the configured project, instance, and a valid Compute Engine task.'
     }
-    $taskId = $metadata['ceTaskId']
+    return [pscustomobject]@{ ServerUrl = $server; TaskId = $metadata['ceTaskId'] }
+}
+
+function Assert-SonarTaskContext {
+    param($Task, [string]$TaskId, [DateTimeOffset]$NotBefore)
+
+    if ((Get-SonarField $Task 'id') -cne $TaskId -or
+        (Get-SonarField $Task 'componentKey') -cne $env:SONAR_PROJECT_KEY -or
+        (Get-SonarField $Task 'organization') -cne $env:SONAR_ORGANIZATION) {
+        throw 'Compute Engine response is missing or belongs to a different task, project, or organization.'
+    }
+    $submitted = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse([string](Get-SonarField $Task 'submittedAt'),
+        [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$submitted) -or
+        $submitted -lt $NotBefore.AddSeconds(-30) -or $submitted -gt [DateTimeOffset]::UtcNow.AddSeconds(30)) {
+        throw 'Compute Engine submission is missing a valid current-run timestamp; an earlier successful analysis is insufficient.'
+    }
+    return $submitted
+}
+
+function Wait-SonarComputeEngineTask {
+    param($Submission, [string]$Token, [DateTimeOffset]$NotBefore, [int]$TimeoutSeconds)
+
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     do {
-        $response = Invoke-SonarWebApi $server ("/api/ce/task?id=$([Uri]::EscapeDataString($taskId))&additionalFields=warnings") $Token
+        $response = Invoke-SonarWebApi $Submission.ServerUrl ("/api/ce/task?id=$([Uri]::EscapeDataString($Submission.TaskId))&additionalFields=warnings") $Token
         $task = Get-SonarField $response 'task'
-        if ((Get-SonarField $task 'id') -cne $taskId -or
-            (Get-SonarField $task 'componentKey') -cne $env:SONAR_PROJECT_KEY -or
-            (Get-SonarField $task 'organization') -cne $env:SONAR_ORGANIZATION) {
-            throw 'Compute Engine response is missing or belongs to a different task, project, or organization.'
-        }
-        $submitted = [DateTimeOffset]::MinValue
-        if (-not [DateTimeOffset]::TryParse([string](Get-SonarField $task 'submittedAt'),
-            [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$submitted) -or
-            $submitted -lt $NotBefore.AddSeconds(-30) -or $submitted -gt [DateTimeOffset]::UtcNow.AddSeconds(30)) {
-            throw 'Compute Engine submission is missing a valid current-run timestamp; an earlier successful analysis is insufficient.'
-        }
+        $submitted = Assert-SonarTaskContext $task $Submission.TaskId $NotBefore
         $status = Get-SonarField $task 'status'
-        if ($status -ceq 'SUCCESS') { break }
+        if ($status -ceq 'SUCCESS') { return [pscustomobject]@{ Task = $task; SubmittedAt = $submitted } }
         if ($status -cnotin @('PENDING', 'IN_PROGRESS')) { throw 'Compute Engine task failed, was cancelled, or returned an unknown result.' }
         if ([DateTime]::UtcNow -ge $deadline) { throw 'Compute Engine task completion timed out.' }
         Start-Sleep -Seconds 2
     } while ([DateTime]::UtcNow -lt $deadline)
-    if ($status -cne 'SUCCESS') { throw 'Compute Engine task completion timed out.' }
+    throw 'Compute Engine task completion timed out.'
+}
+
+function Complete-SonarAnalysis {
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)][string]$Token,
+        [Parameter(Mandatory)][string]$Log,
+        [Parameter(Mandatory)][string]$Revision,
+        [DateTimeOffset]$NotBefore = [DateTimeOffset]::UtcNow,
+        [ValidateRange(1, 600)][int]$TimeoutSeconds = 120
+    )
+
+    $submission = Read-SonarSubmission $Root
+    $completed = Wait-SonarComputeEngineTask $submission $Token $NotBefore $TimeoutSeconds
+    $task = $completed.Task
     $analysisId = Get-SonarField $task 'analysisId'
     if ($analysisId -notmatch '^[A-Za-z0-9_-]+$') { throw 'Successful Compute Engine task did not provide an analysis ID.' }
-    $gate = Invoke-SonarWebApi $server ("/api/qualitygates/project_status?analysisId=$([Uri]::EscapeDataString($analysisId))") $Token
+    $gate = Invoke-SonarWebApi $submission.ServerUrl ("/api/qualitygates/project_status?analysisId=$([Uri]::EscapeDataString($analysisId))") $Token
     Assert-SonarAnalysisResult -QualityGate $gate -Log $Log
     $coverageWarnings = @(Get-SonarField $task 'warnings' | Where-Object { "$_" -match 'coverage' })
     if ($coverageWarnings.Count) { throw 'The current Compute Engine task reported a coverage warning.' }
@@ -154,11 +174,11 @@ function Complete-SonarAnalysis {
     $verification = [ordered]@{
         declaredSourceRevision = $Revision
         submissionWindowStart = $NotBefore.ToString('o')
-        ceSubmittedAt = $submitted.ToString('o')
+        ceSubmittedAt = $completed.SubmittedAt.ToString('o')
         projectKey = $env:SONAR_PROJECT_KEY
-        ceTaskId = $taskId
+        ceTaskId = $submission.TaskId
         analysisId = $analysisId
-        computeEngineStatus = $status
+        computeEngineStatus = Get-SonarField $task 'status'
         qualityGateStatus = 'OK'
         analysisScopedCoverageConditions = $coverageConditions
         coverageImportEvidence = 'Current scanner sensor diagnostics; inspected APIs expose no analysis-scoped typed import-success result.'
@@ -168,50 +188,73 @@ function Complete-SonarAnalysis {
     return [pscustomobject]$verification
 }
 
-function Invoke-CiQuality {
-    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('PullRequest', 'Main')][string]$Phase)
+function Assert-CiConfiguration {
+    param([string]$Phase)
 
     Assert-SonarConfiguration
-    if ($Phase -eq 'PullRequest') {
-        foreach ($name in @('PR_NUMBER', 'PR_BRANCH', 'PR_BASE')) {
-            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing $name for PR analysis." }
-        }
+    if ($Phase -ne 'PullRequest') { return }
+    foreach ($name in @('PR_NUMBER', 'PR_BRANCH', 'PR_BASE')) {
+        if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Missing $name for PR analysis." }
     }
+}
+
+function Assert-CiFreshOutput {
+    param([string]$Root)
+
     foreach ($path in @('TestResults/ci/coverage', 'artifacts/ci/sonar', '.sonarqube')) {
         $fullPath = Join-Path $Root $path
         if ((Test-Path -LiteralPath $fullPath) -and @(Get-ChildItem -LiteralPath $fullPath -Force).Count -gt 0) {
             throw "CI requires fresh '$path' output. Review and remove old generated state explicitly; no cleanup was performed."
         }
     }
+}
+
+function Invoke-CiPreparation {
+    param([string]$Root, [string]$Phase)
+
+    if ($Phase -eq 'PullRequest') {
+        Invoke-QualityPreparation $Root
+        return
+    }
+    Assert-QualitySdk $Root
+    # Main restores only to supply fresh build/coverage inputs; audit belongs to the PR boundary.
+    Invoke-QualityCommand dotnet @('restore', 'Hm.Messaging.slnx', '--force-evaluate', '-p:NuGetAudit=false')
+}
+
+function Get-SonarBeginArguments {
+    param([string]$Root, [string]$Phase, [string]$Revision)
+
+    $arguments = @(
+        "/k:$env:SONAR_PROJECT_KEY", "/o:$env:SONAR_ORGANIZATION",
+        "/d:sonar.host.url=$(Get-SonarServerUrl)",
+        '/d:sonar.qualitygate.wait=true', '/d:sonar.qualitygate.timeout=600',
+        "/d:sonar.scm.revision=$Revision",
+        "/d:sonar.scanner.metadataFilePath=$(Join-Path $Root 'artifacts/ci/sonar/report-task.txt')",
+        '/d:sonar.cs.vscoveragexml.reportsPaths=TestResults/ci/coverage/**/*.xml',
+        '/d:sonar.exclusions=**/obj/**,**/bin/**,artifacts/**,TestResults/**,.sonarqube/**,icon.png',
+        '/d:sonar.coverage.exclusions=**/obj/**,**/bin/**,scripts/**/*.ps1,scripts/**/*.psm1,tests/**/*.ps1'
+    )
+    if ($env:SONAR_REGION -in @('us', 'au')) { $arguments += "/d:sonar.region=$env:SONAR_REGION" }
+    if ($Phase -eq 'PullRequest') {
+        $arguments += @("/d:sonar.pullrequest.key=$env:PR_NUMBER", "/d:sonar.pullrequest.branch=$env:PR_BRANCH", "/d:sonar.pullrequest.base=$env:PR_BASE")
+    }
+    else { $arguments += '/d:sonar.branch.name=main' }
+    return $arguments
+}
+
+function Invoke-CiQuality {
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][ValidateSet('PullRequest', 'Main')][string]$Phase)
+
+    Assert-CiConfiguration $Phase
+    Assert-CiFreshOutput $Root
     $analysisToken = $env:SONAR_TOKEN
     $env:SONAR_TOKEN = $null
     try {
         # Accidental-inheritance reduction only: reviewed executable code in this parent still has the token.
         $revision = Get-CiSourceRevision $Root
-        if ($Phase -eq 'PullRequest') {
-            Invoke-QualityPreparation $Root
-        }
-        else {
-            Assert-QualitySdk $Root
-            # Main restores only to supply fresh build/coverage inputs; audit belongs to the PR boundary.
-            Invoke-QualityCommand dotnet @('restore', 'Hm.Messaging.slnx', '--force-evaluate', '-p:NuGetAudit=false')
-        }
+        Invoke-CiPreparation $Root $Phase
         Invoke-QualityCommand dotnet @('tool', 'restore', '--tool-manifest', '.config/dotnet-tools.json')
-        $begin = @(
-            "/k:$env:SONAR_PROJECT_KEY", "/o:$env:SONAR_ORGANIZATION",
-            "/d:sonar.host.url=$(Get-SonarServerUrl)",
-            '/d:sonar.qualitygate.wait=true', '/d:sonar.qualitygate.timeout=600',
-            "/d:sonar.scm.revision=$revision",
-            "/d:sonar.scanner.metadataFilePath=$(Join-Path $Root 'artifacts/ci/sonar/report-task.txt')",
-            '/d:sonar.cs.vscoveragexml.reportsPaths=TestResults/ci/coverage/**/*.xml',
-            '/d:sonar.exclusions=**/obj/**,**/bin/**,artifacts/**,TestResults/**,.sonarqube/**',
-            '/d:sonar.coverage.exclusions=**/obj/**,**/bin/**'
-        )
-        if ($env:SONAR_REGION -in @('us', 'au')) { $begin += "/d:sonar.region=$env:SONAR_REGION" }
-        if ($Phase -eq 'PullRequest') {
-            $begin += @("/d:sonar.pullrequest.key=$env:PR_NUMBER", "/d:sonar.pullrequest.branch=$env:PR_BRANCH", "/d:sonar.pullrequest.base=$env:PR_BASE")
-        }
-        else { $begin += '/d:sonar.branch.name=main' }
+        $begin = @(Get-SonarBeginArguments $Root $Phase $revision)
         $null = Invoke-SonarScanner -Root $Root -Step begin -Token $analysisToken -Arguments $begin
         Invoke-QualityBuild -ForSonar
         if ($Phase -eq 'PullRequest') { Invoke-QualityInfrastructureTests $Root }
@@ -223,7 +266,7 @@ function Invoke-CiQuality {
         $submissionStarted = [DateTimeOffset]::UtcNow
         $log = Invoke-SonarScanner -Root $Root -Step end -Token $analysisToken
         $null = Complete-SonarAnalysis -Root $Root -Token $analysisToken -Log $log -Revision $revision -NotBefore $submissionStarted
-        Write-Host "CI $Phase quality passed, including coverage import and the SonarQube Quality Gate."
+        Write-Information -InformationAction Continue -MessageData "CI $Phase quality passed, including coverage import and the SonarQube Quality Gate."
     }
     finally { $env:SONAR_TOKEN = $analysisToken }
 }

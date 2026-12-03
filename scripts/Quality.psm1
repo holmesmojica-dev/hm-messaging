@@ -66,7 +66,7 @@ function Invoke-QualityCommand {
     if (-not (Get-Command $Command -ErrorAction SilentlyContinue)) {
         throw "Required command '$Command' was not found on PATH. See README development prerequisites."
     }
-    Write-Host "==> $Command $($Arguments -join ' ')"
+    Write-Information -InformationAction Continue -MessageData "==> $Command $($Arguments -join ' ')"
     & $Command @Arguments
     $commandExitCode = $LASTEXITCODE
     if ($commandExitCode -ne 0) {
@@ -91,7 +91,7 @@ function Assert-QualitySdk {
         $selected -lt $minimum) {
         throw "SDK $selected does not satisfy the approved $minimum latestPatch policy."
     }
-    Write-Host "SDK compatibility verified: $versionText."
+    Write-Information -InformationAction Continue -MessageData "SDK compatibility verified: $versionText."
 }
 
 function Invoke-DependencyValidation {
@@ -125,61 +125,75 @@ function Invoke-QualityBuild {
 function Invoke-QualityInfrastructureTests {
     param([Parameter(Mandatory)][string]$Root)
 
-    foreach ($test in @('LocalQuality.Tests.ps1', 'PlatformQuality.Tests.ps1', 'CiQuality.Tests.ps1')) {
+    foreach ($test in @('LocalQuality.Tests.ps1', 'PlatformQuality.Tests.ps1', 'DiagnosticQuality.Tests.ps1', 'CiQuality.Tests.ps1')) {
         Invoke-QualityCommand pwsh @('-NoProfile', '-File', (Join-Path $Root "tests/$test"))
     }
+}
+
+function Get-QualityResultsDirectory {
+    param([string]$Root, [string]$ResultsDirectory, [switch]$CollectCoverage)
+
+    if ([string]::IsNullOrWhiteSpace($ResultsDirectory)) {
+        $category = if ($CollectCoverage) { 'coverage' } else { 'tests' }
+        return Join-Path $Root "TestResults/$category/$([guid]::NewGuid().ToString('N'))"
+    }
+    $requested = [IO.Path]::GetFullPath((Join-Path $Root $ResultsDirectory))
+    $allowed = [IO.Path]::GetFullPath((Join-Path $Root 'TestResults')) + [IO.Path]::DirectorySeparatorChar
+    $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    if (-not $requested.StartsWith($allowed, $comparison)) {
+        throw 'Explicit test results must be within the repository TestResults directory.'
+    }
+    if ((Test-Path -LiteralPath $requested) -and @(Get-ChildItem -LiteralPath $requested -Force).Count -gt 0) {
+        throw "Test result directory '$ResultsDirectory' is not empty. Move or remove old results explicitly before retrying."
+    }
+    return $requested
+}
+
+function Get-QualityTestArguments {
+    param([string]$Root, [string]$Results, [switch]$CollectCoverage, [switch]$ReportDiagnostics)
+
+    $arguments = @(
+        'test', '--solution', 'Hm.Messaging.slnx', '--configuration', 'Release',
+        '--no-build', '--no-restore', '--minimum-expected-tests', '1',
+        '--results-directory', $Results, '--no-progress', '--no-ansi'
+    )
+    if ($CollectCoverage) {
+        $arguments += @('--coverage', '--coverage-output-format', 'xml',
+            '--coverage-settings', (Join-Path $Root 'scripts/code-coverage.settings.xml'))
+    }
+    if ($ReportDiagnostics) { $arguments += '--report-xunit-trx' }
+    return $arguments
+}
+
+function Assert-MicrosoftCoverageReports {
+    param([string]$Results)
+
+    $reports = @(Get-ChildItem -LiteralPath $Results -Filter '*.xml' -File -Recurse)
+    if ($reports.Count -eq 0) { throw "Coverage collection produced no XML reports in '$Results'." }
+    foreach ($report in $reports) {
+        $xml = [xml]::new()
+        $xml.XmlResolver = $null
+        $xml.Load($report.FullName)
+        if ($xml.DocumentElement.LocalName -ne 'results' -or $null -eq $xml.SelectSingleNode('//module')) {
+            throw "Coverage report '$($report.Name)' does not contain Microsoft coverage module data."
+        }
+    }
+    Write-Information -InformationAction Continue -MessageData "Microsoft coverage XML reports verified: $($reports.Count). No coverage threshold is waived."
 }
 
 function Invoke-QualityTests {
     param([Parameter(Mandatory)][string]$Root, [switch]$CollectCoverage, [string]$ResultsDirectory)
 
-    $category = if ($CollectCoverage) { 'coverage' } else { 'tests' }
-    $results = if ([string]::IsNullOrWhiteSpace($ResultsDirectory)) {
-        Join-Path $Root "TestResults/$category/$([guid]::NewGuid().ToString('N'))"
-    }
-    else {
-        $requested = [IO.Path]::GetFullPath((Join-Path $Root $ResultsDirectory))
-        $allowed = [IO.Path]::GetFullPath((Join-Path $Root 'TestResults')) + [IO.Path]::DirectorySeparatorChar
-        $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
-        if (-not $requested.StartsWith($allowed, $comparison)) {
-            throw 'Explicit test results must be within the repository TestResults directory.'
-        }
-        if ((Test-Path -LiteralPath $requested) -and @(Get-ChildItem -LiteralPath $requested -Force).Count -gt 0) {
-            throw "Test result directory '$ResultsDirectory' is not empty. Move or remove old results explicitly before retrying."
-        }
-        $requested
-    }
-    $testArguments = @(
-        'test', '--solution', 'Hm.Messaging.slnx', '--configuration', 'Release',
-        '--no-build', '--no-restore', '--minimum-expected-tests', '1',
-        '--results-directory', $results, '--no-progress', '--no-ansi'
-    )
-    if ($CollectCoverage) {
-        $testArguments += @(
-            '--coverage', '--coverage-output-format', 'xml',
-            '--coverage-settings', (Join-Path $Root 'scripts/code-coverage.settings.xml')
-        )
-    }
-    if (-not [string]::IsNullOrWhiteSpace($ResultsDirectory)) { $testArguments += '--report-xunit-trx' }
-    Write-Host "Test artifacts: $results"
+    $results = Get-QualityResultsDirectory $Root $ResultsDirectory -CollectCoverage:$CollectCoverage
+    $testArguments = @(Get-QualityTestArguments $Root $results -CollectCoverage:$CollectCoverage `
+        -ReportDiagnostics:(-not [string]::IsNullOrWhiteSpace($ResultsDirectory)))
+    Write-Information -InformationAction Continue -MessageData "Test artifacts: $results"
     try { Invoke-QualityCommand dotnet $testArguments }
     catch {
-        Write-Host 'Test validation did not pass. An empty suite is blocking; no functional test or coverage success is claimed.'
+        Write-Information -InformationAction Continue -MessageData 'Test validation did not pass. An empty suite is blocking; no functional test or coverage success is claimed.'
         throw
     }
-    if ($CollectCoverage) {
-        $reports = @(Get-ChildItem -LiteralPath $results -Filter '*.xml' -File -Recurse)
-        if ($reports.Count -eq 0) { throw "Coverage collection produced no XML reports in '$results'." }
-        foreach ($report in $reports) {
-            $xml = [xml]::new()
-            $xml.XmlResolver = $null
-            $xml.Load($report.FullName)
-            if ($xml.DocumentElement.LocalName -ne 'results' -or $null -eq $xml.SelectSingleNode('//module')) {
-                throw "Coverage report '$($report.Name)' does not contain Microsoft coverage module data."
-            }
-        }
-        Write-Host "Microsoft coverage XML reports verified: $($reports.Count). No coverage threshold is waived."
-    }
+    if ($CollectCoverage) { Assert-MicrosoftCoverageReports $results }
 }
 
 function Write-QualityFailure {

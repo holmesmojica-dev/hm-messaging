@@ -20,7 +20,7 @@ function Assert-Check {
     param([bool]$Condition, [string]$Label)
     if (-not $Condition) { throw "CI regression failed: $Label" }
     $script:assertions++
-    Write-Host "PASS: $Label."
+    Write-Information -InformationAction Continue -MessageData "PASS: $Label."
 }
 
 function Assert-Rejected {
@@ -32,6 +32,23 @@ function Assert-Rejected {
         if ($ExitCode -ne 0 -and $_.Exception.Data['ExitCode'] -ne $ExitCode) { throw "${Label}: native exit code was not preserved." }
     }
     Assert-Check $caught $Label
+}
+
+function Assert-AnalysisScope {
+    param([string[]]$Arguments, [string]$Phase)
+
+    $coverage = @($Arguments | Where-Object { $_.StartsWith('/d:sonar.coverage.exclusions=', [StringComparison]::Ordinal) })
+    $analysis = @($Arguments | Where-Object { $_.StartsWith('/d:sonar.exclusions=', [StringComparison]::Ordinal) })
+    Assert-Check ($coverage.Count -eq 1 -and $coverage[0] -ceq
+        '/d:sonar.coverage.exclusions=**/obj/**,**/bin/**,scripts/**/*.ps1,scripts/**/*.psm1,tests/**/*.ps1') `
+        "$Phase excludes only generated output and the scoped PowerShell files from coverage, retaining production C#"
+    Assert-Check ($analysis.Count -eq 1 -and $analysis[0] -ceq
+        '/d:sonar.exclusions=**/obj/**,**/bin/**,artifacts/**,TestResults/**,.sonarqube/**,icon.png') `
+        "$Phase excludes only generated output and the root icon from analysis, retaining PowerShell analysis"
+    Assert-Check ($Arguments -contains '/d:sonar.cs.vscoveragexml.reportsPaths=TestResults/ci/coverage/**/*.xml' -and
+        $Arguments -contains '/d:sonar.qualitygate.wait=true' -and
+        @($Arguments | Where-Object { $_ -match '^/d:sonar\.(?:inclusions|sources|tests)=|^/d:sonar\.scanner\.scanAll=false$' }).Count -eq 0) `
+        "$Phase preserves Microsoft coverage import, mandatory gate waiting, and multi-language analysis scope"
 }
 
 try {
@@ -72,15 +89,24 @@ try {
 
     $ciModule = Get-Module CiQuality
     & $ciModule {
+        $script:ScannerExitCode = 47
         function script:Invoke-CapturedCommand {
             param($Command, $Arguments, $WorkingDirectory)
             $credential = ($Arguments | Where-Object { $_.StartsWith('/d:sonar.token=') }).Substring('/d:sonar.token='.Length)
-            [pscustomobject]@{ Text = "Untrusted diagnostic $credential"; ErrorText = $credential; ExitCode = 47 }
+            [pscustomobject]@{ Text = "Untrusted diagnostic $credential"; ErrorText = $credential; ExitCode = $script:ScannerExitCode }
         }
     }
     Assert-Rejected { Invoke-SonarScanner -Root $fixture -Step end -Token $env:SONAR_TOKEN } 'Scanner failure preserves its native exit code' 47
     $sanitized = [IO.File]::ReadAllText((Join-Path $fixture 'artifacts/ci/sonar/end.log'))
     Assert-Check (-not $sanitized.Contains($env:SONAR_TOKEN) -and $sanitized.Contains('***')) 'Scanner diagnostics redact authentication before persistence'
+    & $ciModule { $script:ScannerExitCode = 0 }
+    $scannerInformation = Join-Path $fixture 'scanner-information.log'
+    $scannerValues = @(Invoke-SonarScanner -Root $fixture -Step end -Token $env:SONAR_TOKEN 6> $scannerInformation)
+    Assert-Check ($scannerValues.Count -eq 1 -and $scannerValues[0] -is [string] -and
+        $scannerValues[0] -ceq $sanitized) 'Scanner returns exactly one sanitized log without informational stream contamination'
+    $informationText = [IO.File]::ReadAllText($scannerInformation)
+    Assert-Check ($informationText.Contains('SonarScanner end') -and $informationText.Contains('***') -and
+        -not $informationText.Contains($env:SONAR_TOKEN)) 'Scanner information stream is visible, separately redirectable, and credential-redacted'
 
     $qualityModule = Get-Module Quality
     & $qualityModule {
@@ -165,17 +191,26 @@ try {
     }
     $orchestrationRoot = Join-Path $fixture 'orchestration'
     New-Item -ItemType Directory -Path $orchestrationRoot | Out-Null
-    $null = Invoke-CiQuality -Root $orchestrationRoot -Phase PullRequest *>&1
+    $prInformation = Join-Path $fixture 'pr-information.log'
+    $ciValues = @(Invoke-CiQuality -Root $orchestrationRoot -Phase PullRequest 6> $prInformation)
+    Assert-Check ($ciValues.Count -eq 0 -and [IO.File]::ReadAllText($prInformation).Contains('CI PullRequest quality passed')) 'PR success diagnostics remain visible on stream 6 without success output'
     $calls = & $ciModule { $script:Calls -join ',' }
     Assert-Check ($calls -eq 'prepare-pr,restore-tool,sonar-begin,build,infrastructure,coverage-tests,sonar-end') 'PR restores/formats before scanner begin, then builds/tests once before finalization'
     $begin = & $ciModule { return ,$script:BeginArguments }
     Assert-Check ($begin -contains '/d:sonar.pullrequest.key=1' -and $begin -contains '/d:sonar.qualitygate.wait=true') 'PR metadata and blocking remote gate are supplied'
+    Assert-AnalysisScope $begin 'PullRequest'
+    $prScope = @($begin | Where-Object { $_ -match '^/d:sonar\.(?:coverage\.exclusions|exclusions)=' })
     & $ciModule { $script:Calls.Clear() }
-    $null = Invoke-CiQuality -Root $orchestrationRoot -Phase Main *>&1
+    $mainInformation = Join-Path $fixture 'main-information.log'
+    $ciValues = @(Invoke-CiQuality -Root $orchestrationRoot -Phase Main 6> $mainInformation)
+    Assert-Check ($ciValues.Count -eq 0 -and [IO.File]::ReadAllText($mainInformation).Contains('CI Main quality passed')) 'Main success diagnostics remain visible on stream 6 without success output'
     $calls = & $ciModule { $script:Calls -join ',' }
     Assert-Check ($calls -eq 'sdk,restore-main,restore-tool,sonar-begin,build,coverage-tests,sonar-end') 'Main independently generates coverage without repeating PR-only checks'
     $begin = & $ciModule { return ,$script:BeginArguments }
     Assert-Check ($begin -contains '/d:sonar.branch.name=main' -and $begin -notcontains '/d:sonar.pullrequest.key=1') 'Main analysis is distinct from PR analysis'
+    Assert-AnalysisScope $begin 'Main'
+    $mainScope = @($begin | Where-Object { $_ -match '^/d:sonar\.(?:coverage\.exclusions|exclusions)=' })
+    Assert-Check (($prScope -join "`n") -ceq ($mainScope -join "`n")) 'PR and Main receive identical analysis and coverage exclusion settings'
     & $ciModule { $script:Calls.Clear(); $script:FailurePoint = 'tests' }
     Assert-Rejected { Invoke-CiQuality -Root $orchestrationRoot -Phase PullRequest } 'Empty functional tests remain blocking through CI orchestration' 8
     $calls = & $ciModule { $script:Calls.ToArray() }
@@ -259,7 +294,7 @@ try {
     }
     & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'SonarVerification.Tests.ps1')
     if ($LASTEXITCODE -ne 0) { throw "Structured Sonar verification regressions failed with exit code $LASTEXITCODE." }
-    Write-Host "CI infrastructure checks passed: $assertions. Controlled command/log fixtures are not remote CI, functional tests, or coverage."
+    Write-Information -InformationAction Continue -MessageData "CI infrastructure checks passed: $assertions. Controlled command/log fixtures are not remote CI, functional tests, or coverage."
 }
 catch {
     [Console]::Error.WriteLine("CI infrastructure check failed: $($_.Exception.Message)")

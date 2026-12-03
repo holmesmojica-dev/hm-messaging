@@ -79,7 +79,7 @@ try {
     }
     if ($problems.Count -gt 0) { throw ($problems -join [Environment]::NewLine) }
     $scope = if ($Staged) { 'Git index' } else { 'working tree' }
-    Write-Host "Source hygiene verified: $count supported text files in the $scope. No files were changed."
+    Write-Information -InformationAction Continue -MessageData "Source hygiene verified: $count supported text files in the $scope. No files were changed."
     exit 0
 }
 catch { exit (Write-QualityFailure $_) }

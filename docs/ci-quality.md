@@ -8,9 +8,11 @@ Local validation and commit-specific staged-content consistency remain separate 
 
 The infrastructure is implemented. The owner confirms external SonarQube Cloud configuration and GitHub
 repository secrets/variables are complete. PR #1's initial remote run failed during source hygiene and Dependency
-Review. Dependency Graph has since been enabled by the owner; the source-hygiene correction awaits a remote rerun.
-Successful remote CI and Quality Gate validation remain pending. Required GitHub status-check configuration
-still awaits verification of actual names and the providing GitHub App. No successful remote run is claimed. Phase 2.1 supplies meaningful
+Review. Dependency Graph has since been enabled by the owner. A subsequent remote analysis, as reported by
+the owner, successfully imported Microsoft coverage but included PowerShell in its coverage denominator.
+The coverage-scope correction awaits a remote rerun; a successful complete workflow and passing Quality Gate
+are not claimed. Required status-check configuration still awaits verification of actual names and the providing
+GitHub App. Phase 2.1 supplies meaningful
 functional tests for identifiers and message contracts. An empty suite still blocks with Microsoft Testing
 Platform exit 8. No bootstrap waiver, successful remote analysis, or release eligibility is implied by local tests.
 
@@ -159,6 +161,53 @@ settings. Do not run authenticated analysis on unreviewed code or reuse a local 
 Failed runs can leave `.sonarqube/` state; CI discards its runner. For an intentional local diagnostic rerun,
 review and remove generated state explicitly first. No script silently clears old test or scanner results.
 
+### PowerShell diagnostics and maintainability
+
+Quality scripts use `Write-Information -InformationAction Continue` for informational diagnostics. Explicit
+`Continue` keeps messages visible with PowerShell's default silent information preference. Consumers can
+redirect stream 6 independently; stream 1 remains reserved for native output and intentional function results.
+Error reporting, native stdout/stderr capture, and native exit-code propagation are unchanged. Scanner output
+is redacted before reaching either the information stream or the persisted log. This retains the existing
+credential trust limitations described above, rather than providing an additional security boundary.
+
+`tests/DiagnosticQuality.Tests.ps1` verifies visibility in a real child PowerShell process, independent stream
+redirection, native UTF-8/NUL output and stderr, native failure codes, and uncontaminated helper results.
+CI regressions additionally check sanitized scanner returns and output, PR/Main success diagnostics, and the
+single structured verification result. These checks run in the normal infrastructure suite; no SDK is required
+for the standalone diagnostic regressions.
+
+The three reported complex functions now delegate focused work: submission metadata parsing, task-context
+verification and bounded polling; CI configuration, freshness, preparation and scanner arguments; test-result
+path validation, test arguments and Microsoft coverage report validation. Helpers remain module-private.
+The orchestration order, token lifetime, exact task/analysis correlation, blocking gate, coverage settings and
+failure policies are retained. No new logging framework, global preference change, or diagnostic suppression
+is introduced.
+
+The following maps all sixteen PR #1 maintainability findings to their source corrections. Locations refer
+to the original analyzed revision. Source corrections are locally validated; only a remote Sonar rerun can
+confirm issue closure and recompute the analyzer's cognitive-complexity scores.
+
+| Rule | Original file and line | Correction |
+| --- | --- | --- |
+| S3776 | `scripts/CiQuality.psm1:99` | `Complete-SonarAnalysis` delegates metadata, context checks and polling. |
+| S3776 | `scripts/CiQuality.psm1:171` | `Invoke-CiQuality` delegates configuration, freshness, preparation and scanner arguments. |
+| S3776 | `scripts/Quality.psm1:133` | `Invoke-QualityTests` delegates results, arguments and report validation. |
+| S8677 | `scripts/CiQuality.psm1:25` | Scanner banner uses the information stream. |
+| S8677 | `scripts/CiQuality.psm1:32` | Sanitized scanner log uses the information stream; the returned log stays on stream 1. |
+| S8677 | `scripts/CiQuality.psm1:226` | CI success diagnostic uses the information stream. |
+| S8677 | `scripts/Quality.psm1:69` | Native command banner uses the information stream. |
+| S8677 | `scripts/Quality.psm1:94` | SDK compatibility diagnostic uses the information stream. |
+| S8677 | `scripts/Quality.psm1:164` | Test artifact path diagnostic uses the information stream. |
+| S8677 | `scripts/Quality.psm1:167` | Test failure explanation uses the information stream; the original error is rethrown. |
+| S8677 | `scripts/Quality.psm1:181` | Coverage verification diagnostic uses the information stream. |
+| S8677 | `tests/PlatformQuality.Tests.ps1:45` | Assertion progress uses the information stream. |
+| S8677 | `tests/CiQuality.Tests.ps1:23` | Assertion progress uses the information stream. |
+| S8677 | `tests/LocalQuality.Tests.ps1:43` | Fixture assertion progress uses the information stream. |
+| S8677 | `tests/LocalQuality.Tests.ps1:72` | Consistency assertion progress uses the information stream. |
+| S8677 | `tests/SonarVerification.Tests.ps1:26` | Assertion progress uses the information stream. |
+
+Other top-level informational banners use the same convention to keep script diagnostics consistent.
+
 ## Coverage and analysis configuration
 
 Microsoft Code Coverage remains the only collector. The existing static managed instrumentation settings,
@@ -168,9 +217,45 @@ CI writes native Microsoft XML and xUnit TRX diagnostics under `TestResults/ci/c
 Sonar imports `TestResults/ci/coverage/**/*.xml` through `sonar.cs.vscoveragexml.reportsPaths`. The test runner
 requires at least one test and rejects reuse of a nonempty deterministic output directory. After successful
 tests, the reports must contain Microsoft coverage module data; after scanner end, production-file import
-must be confirmed. Neither check invents a percentage threshold. No production members or infrastructure
-source files are newly excluded to improve coverage. Only generated build, report, and scanner output is
-excluded from analysis; coverage exclusions remain generated `bin/` and `obj/` content.
+must be confirmed. Neither check invents a percentage threshold. No production C# code is excluded from coverage.
+
+### Static analysis, .NET coverage, and infrastructure regressions
+
+These are separate quality signals:
+
+| Signal | Scope and guarantee |
+| --- | --- |
+| Sonar static analysis | Production C# and PowerShell infrastructure/regression scripts remain eligible for issue analysis. Coverage-only exclusions do not disable static analysis or suppress issues. |
+| Microsoft Code Coverage | Measures the production `Hm.Messaging.dll` during meaningful .NET unit tests and emits Microsoft XML. Test assemblies and generated `obj/` sources retain their existing collector exclusions. |
+| Infrastructure regression testing | The PowerShell suites execute mandatorily in local/PR validation and check hygiene, orchestration, configuration, and failure handling. Their execution is not measured by the .NET collector and does not count toward functional test minimums or production C# coverage. |
+
+The owner-reported remote result had 1,159 lines to cover: 45 production C# lines plus 1,114 PowerShell lines,
+with 44 covered lines (about 3.8%). Microsoft coverage import was successful; the denominator included code
+outside that collector's scope. The correction keeps PowerShell issue analysis and all infrastructure tests
+while removing only those scripts' .NET coverage obligations.
+
+Both PR and Main use the same scanner-begin configuration in `scripts/CiQuality.psm1`:
+
+| Property | Configured exclusions |
+| --- | --- |
+| `sonar.coverage.exclusions` | Existing `**/obj/**` and `**/bin/**`, plus `scripts/**/*.ps1`, `scripts/**/*.psm1`, and `tests/**/*.ps1`. |
+| `sonar.exclusions` | Existing `**/obj/**`, `**/bin/**`, `artifacts/**`, `TestResults/**`, and `.sonarqube/**`, plus the root-relative `icon.png` binary. |
+
+The PowerShell patterns cover the existing script/module and regression script extensions, only under the
+named repository-root directories. They do not exclude `src/`, production `.cs` files, C# test files, or whole
+`scripts/` or `tests/` directories from static analysis. New infrastructure locations or file types require
+an explicit scope review. The root icon is not modified; no broader image pattern is added.
+
+Sonar documents [coverage-only exclusions](https://docs.sonarsource.com/sonarqube-cloud/managing-your-projects/project-analysis/setting-analysis-scope/exclude-from-coverage-duplication)
+separately from [analysis exclusions](https://docs.sonarsource.com/sonarqube-cloud/managing-your-projects/project-analysis/setting-analysis-scope/excluding-files-based-on-patterns).
+Its [matching rules](https://docs.sonarsource.com/sonarqube-cloud/appendices/defining-matching-patterns) make paths
+relative to the project base directory and allow `**` to match zero or more directory segments, including
+the scripts directly inside these roots. Configuration regressions exercise both real orchestration paths
+with controlled scanner calls and require identical, narrowly scoped settings.
+
+A new remote analysis must verify the corrected coverage denominator, continued PowerShell issue analysis,
+root-icon exclusion, and resulting Quality Gate. Local .NET coverage is not proof of the new server metrics.
+No Quality Gate threshold, security permission, issue suppression, collector setting, or regression suite is changed.
 
 Actual new-code and Main coverage conditions belong to the externally governed SonarQube Quality Gate.
 The owner confirms configuration is complete; enforcement of the configured gate and new-code definition
@@ -224,7 +309,8 @@ it does not change the approved library/project/namespace identity. No credentia
 read or configured. Supply the confirmed identifiers through variables rather than hard-coded scanner arguments.
 The owner confirms external SonarQube Cloud configuration is complete, and the repository secret and required
 repository variables below are configured. Configuration completion is distinct from successful authenticated
-execution: successful remote CI, analysis, coverage import, and Quality Gate validation remain pending on the PR #1 rerun.
+execution: Microsoft coverage import has been confirmed in the reported remote analysis, while successful
+overall CI and the Quality Gate with the corrected coverage scope remain pending on the PR #1 rerun.
 No secret value was retrieved or changed during this validation; no secret value is required locally.
 No GitHub Environment or additional manual approval is required by the approved current model.
 This phase does not create a Sonar project or modify remote repository settings. The following are ongoing
@@ -344,8 +430,8 @@ diagnostics remains failed through the aggregate.
 
 Local checks can verify syntax, action pins, SDK/tool startup, orchestration, failure propagation, and report
 configuration. External SonarQube configuration and repository secrets/variables are complete according to the
-owner. Successful GitHub execution, credential authorization, authenticated analysis, coverage import, actual
-status names, and a passing remote Quality Gate still require successful remote runs after the PR #1 corrections.
+owner. The owner-reported remote analysis confirms coverage import. Corrected server coverage scope, continued
+PowerShell analysis, actual status names, and a passing complete workflow/Quality Gate still require remote verification.
 
 ## Official references and pending validation
 

@@ -76,7 +76,7 @@ try {
             "`nKeep other edits separate yourself. For unstaged development checks, run scripts/validate.ps1 without -Staged." +
             "`nNo files or index entries were changed.")
     }
-    Write-Host "Staged-content consistency verified: $count index inputs match the working tree; no relevant untracked inputs."
+    Write-Information -InformationAction Continue -MessageData "Staged-content consistency verified: $count index inputs match the working tree; no relevant untracked inputs."
     exit 0
 }
 catch { exit (Write-QualityFailure $_) }

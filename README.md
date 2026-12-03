@@ -17,8 +17,9 @@ and NuGet package metadata. Phase 1.2 adds reusable local quality scripts, testi
 commands, and a repository-managed pre-commit hook.
 Phase 1.3 adds PR/Main CI quality and SonarQube Cloud integration. The owner confirms external SonarQube
 Cloud configuration and GitHub repository secrets/variables are complete. Remote CI execution and Quality
-Gate validation remain pending after PR #1's first failed run. Dependency Graph has since been enabled;
-the source-hygiene compatibility correction requires a remote rerun. Required status-check configuration
+Gate validation remain pending after PR #1's first failed run. Subsequent remote analysis confirmed Microsoft
+coverage import but counted PowerShell infrastructure in coverage; the corrected scope requires a remote rerun.
+Dependency Graph has been enabled. Required status-check configuration
 still awaits verification of actual names and the providing GitHub App. See the [CI quality guide](docs/ci-quality.md).
 Phase 2.1 implements channel, transport, and provider identifier factories, the payload interface,
 and immutable message requests with three addressing modes and unit tests.
@@ -52,6 +53,7 @@ hm-messaging/
 │   ├── CiQuality.Tests.ps1
 │   ├── LocalQuality.Tests.ps1
 │   ├── PlatformQuality.Tests.ps1
+│   ├── DiagnosticQuality.Tests.ps1
 │   └── Hm.Messaging.Tests/
 │       ├── Contracts/
 │       │   └── MessageRequestTests.cs
@@ -378,6 +380,10 @@ These infrastructure checks do not count toward the functional test minimum or p
 `tests/PlatformQuality.Tests.ps1` adds isolated hidden-file, literal-path, Git casing/Unicode, stale-output,
 filesystem-containment, and native byte/exit-code regressions. It requires PowerShell and Git, without an SDK;
 its command mocks are infrastructure controls, not functional tests or coverage.
+`tests/DiagnosticQuality.Tests.ps1` verifies visible, independently redirectable information diagnostics,
+clean success-stream return values, and native output/error/exit-code preservation without an SDK.
+Quality scripts use `Write-Information -InformationAction Continue` for diagnostics; native output and
+intentional return values retain stream 1. See [PowerShell diagnostics and maintainability](docs/ci-quality.md#powershell-diagnostics-and-maintainability).
 The baseline also runs `tests/CiQuality.Tests.ps1`, which checks CI orchestration, credentials redaction,
 coverage/gate failure handling, and the required-status aggregate using controlled command and log fixtures.
 Those checks do not perform remote Sonar analysis or create coverage reports.
@@ -397,6 +403,14 @@ instrumentation is disabled, test assemblies are excluded, and collection includ
 assembly `Hm.Messaging.dll`. The only source exclusion is generated `obj/` content, so generated SDK code
 does not distort HM-authored coverage. No production members are excluded. If production projects are
 added, extend the module inclusion list to include them. No numeric coverage threshold is invented or waived.
+
+Sonar keeps PowerShell scripts under static analysis but excludes the existing infrastructure/regression
+files from .NET coverage using `scripts/**/*.ps1`, `scripts/**/*.psm1`, and `tests/**/*.ps1`. Infrastructure
+regressions remain mandatory and do not count as functional tests or production coverage. Only the root
+`icon.png` binary is additionally excluded from static analysis, without changing the image. PR and Main
+share these settings; production C# remains in coverage and the Quality Gate threshold is unchanged.
+See [coverage and analysis scope](docs/ci-quality.md#coverage-and-analysis-configuration) for the distinction
+and the remote verification still required.
 
 Each invocation uses a fresh directory under `TestResults/tests/<run-id>/` or
 `TestResults/coverage/<run-id>/`; earlier reports cannot satisfy a later run. Coverage requires actual
@@ -498,8 +512,9 @@ is invented. Local validation retains unique per-run output directories and need
 
 The [CI quality guide](docs/ci-quality.md) documents execution order, action pins, credential trust assumptions,
 completed external settings, pending status checks, artifact retention, and troubleshooting. Remote GitHub
-execution, authenticated analysis, coverage import, and successful Quality Gate validation remain pending on
-the PR #1 rerun; local validation does not establish remote success. Main validation remains independently required
+execution and successful Quality Gate validation with the corrected coverage scope remain pending on the
+PR #1 rerun. Microsoft coverage import is confirmed by the reported remote analysis; local validation does
+not establish corrected server metrics or a passing gate. Main validation remains independently required
 after merge. The functional suite tests the Phase 2.1 contracts; an empty suite still returns exit 8.
 Gate approval now uses fresh scanner metadata, the correlated Compute Engine task, and the resulting
 analysis ID through Sonar's Web API. Only import confirmation retains a documented coverage-diagnostic fallback;
@@ -537,7 +552,8 @@ The authoritative standards are maintained in
 Repository text uses UTF-8 without a BOM and LF line endings. No SDK pinning or repository-wide
 encoding policy is prescribed by the current HM standards; these settings make local builds and
 formatting explicit and consistent. CI quality infrastructure is implemented, with required external
-configuration still pending. Delivery controls must be established before publication.
+configuration complete and corrected remote CI/Quality Gate verification pending. Delivery controls must be
+established before publication.
 
 ## License
 
