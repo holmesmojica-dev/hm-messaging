@@ -52,8 +52,9 @@ function Invoke-CapturedCommand {
 
 function Get-QualityRepositoryRoot {
     $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+    $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
     $result = Invoke-CapturedCommand git @('-C', $root, 'rev-parse', '--show-toplevel') $root
-    if ($result.ExitCode -ne 0 -or [IO.Path]::GetFullPath($result.Text.Trim()) -ne $root) {
+    if ($result.ExitCode -ne 0 -or -not [string]::Equals([IO.Path]::GetFullPath($result.Text.Trim()), $root, $comparison)) {
         throw 'Quality scripts must reside in the scripts directory of the repository being validated.'
     }
     return $root
@@ -124,7 +125,7 @@ function Invoke-QualityBuild {
 function Invoke-QualityInfrastructureTests {
     param([Parameter(Mandatory)][string]$Root)
 
-    foreach ($test in @('LocalQuality.Tests.ps1', 'CiQuality.Tests.ps1')) {
+    foreach ($test in @('LocalQuality.Tests.ps1', 'PlatformQuality.Tests.ps1', 'CiQuality.Tests.ps1')) {
         Invoke-QualityCommand pwsh @('-NoProfile', '-File', (Join-Path $Root "tests/$test"))
     }
 }
@@ -139,7 +140,8 @@ function Invoke-QualityTests {
     else {
         $requested = [IO.Path]::GetFullPath((Join-Path $Root $ResultsDirectory))
         $allowed = [IO.Path]::GetFullPath((Join-Path $Root 'TestResults')) + [IO.Path]::DirectorySeparatorChar
-        if (-not $requested.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) {
+        $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+        if (-not $requested.StartsWith($allowed, $comparison)) {
             throw 'Explicit test results must be within the repository TestResults directory.'
         }
         if ((Test-Path -LiteralPath $requested) -and @(Get-ChildItem -LiteralPath $requested -Force).Count -gt 0) {

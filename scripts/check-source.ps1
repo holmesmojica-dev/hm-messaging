@@ -13,7 +13,9 @@ try {
     }
     $listing = Invoke-CapturedCommand git $arguments $root
     if ($listing.ExitCode -ne 0) { throw 'Unable to enumerate Git source files.' }
-    $paths = @($listing.Text.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries) | Sort-Object -Unique)
+    # Git paths are exact names: case and Unicode composition must not collapse distinct inputs.
+    $paths = @([Collections.Generic.HashSet[string]]::new(
+        [string[]]$listing.Text.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries), [StringComparer]::Ordinal))
     $attributeArguments = @('check-attr', '-z')
     if ($Staged) { $attributeArguments += '--cached' }
     $attributeArguments += @('--stdin', 'text', 'eol')
@@ -21,7 +23,7 @@ try {
     $attributes = Invoke-CapturedCommand git $attributeArguments $root $pathInput
     if ($attributes.ExitCode -ne 0) { throw 'Unable to read Git text and line-ending attributes.' }
     $attributeValues = $attributes.Text.Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)
-    $policies = @{}
+    $policies = [Collections.Generic.Dictionary[string, hashtable]]::new([StringComparer]::Ordinal)
     for ($i = 0; $i -lt $attributeValues.Count; $i += 3) {
         $path = $attributeValues[$i]
         if (-not $policies.ContainsKey($path)) { $policies[$path] = @{} }
@@ -48,7 +50,7 @@ try {
         else {
             $fullPath = Join-Path $root $path
             if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) { continue }
-            if ((Get-Item -LiteralPath $fullPath).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            if ((Get-Item -LiteralPath $fullPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
                 $problems.Add("${path}: source symlinks are not supported by this validator.")
                 continue
             }

@@ -35,7 +35,7 @@ try {
             $problems[$path] = 'deleted or replaced in the working tree without staging the change'
             continue
         }
-        if ((Get-Item -LiteralPath $fullPath).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        if ((Get-Item -LiteralPath $fullPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
             $problems[$path] = 'source link or reparse point; consistency cannot be established'
             continue
         }

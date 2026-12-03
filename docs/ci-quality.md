@@ -7,9 +7,10 @@ It has no path filters, feature-branch push triggers, manual trigger, publicatio
 Local validation and commit-specific staged-content consistency remain separate entry points.
 
 The infrastructure is implemented. The owner confirms external SonarQube Cloud configuration and GitHub
-repository secrets/variables are complete. Remote CI execution and Quality Gate validation await the first
-pull request. Required GitHub status-check configuration remains pending until actual names and the providing
-GitHub App are verified through that execution. No successful remote run is claimed. Phase 2.1 supplies meaningful
+repository secrets/variables are complete. PR #1's initial remote run failed during source hygiene and Dependency
+Review. Dependency Graph has since been enabled by the owner; the source-hygiene correction awaits a remote rerun.
+Successful remote CI and Quality Gate validation remain pending. Required GitHub status-check configuration
+still awaits verification of actual names and the providing GitHub App. No successful remote run is claimed. Phase 2.1 supplies meaningful
 functional tests for identifiers and message contracts. An empty suite still blocks with Microsoft Testing
 Platform exit 8. No bootstrap waiver, successful remote analysis, or release eligibility is implied by local tests.
 
@@ -80,6 +81,38 @@ restore. No NuGet or Sonar cache is restored across jobs or PR trust boundaries.
 `scripts/Quality.psm1` supplies the shared preparation, build, infrastructure-test, and functional-test operations.
 `validate.ps1` retains its default local order and staged mode. `scripts/CiQuality.psm1` composes the two CI paths;
 the workflow does not duplicate restore, formatting, build, or test command logic.
+
+### Cross-platform source validation
+
+PR #1 reached a Linux metadata lookup failure for the existing `.editorconfig`. PowerShell treats Linux
+dotfiles as hidden: `Test-Path` can succeed while `Get-Item -LiteralPath` without `-Force` cannot retrieve the item.
+Both working-tree hygiene and staged-content consistency now use `Get-Item -LiteralPath ... -Force` before
+checking reparse-point attributes. This preserves link rejection, strict UTF-8/BOM checks, Git line-ending policy,
+whitespace checks, and read-only behavior. [Microsoft documents that `-Force` includes hidden items and does
+not override security restrictions](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/get-item#-force).
+
+Git's NUL-delimited path list remains the source of inputs, including hidden directories and literal wildcard
+characters. Ordinal path deduplication and attribute dictionaries preserve case-distinct and Unicode-distinct
+Git names. Repository-root and test-result containment comparisons respect Windows versus Linux path casing.
+Native commands still use argument arrays, raw stdout bytes, separate stderr, and unchanged exit propagation.
+Hidden-only stale result directories remain blocking through forced enumeration. No workflow permissions,
+Dependency Review severity, or aggregate Quality Gate behavior are changed by this correction.
+
+`tests/PlatformQuality.Tests.ps1` runs alongside the existing regressions, without requiring an SDK. It covers
+hidden valid/invalid files, staged consistency, literal Unicode paths, independent Git attribute policies,
+case/Unicode-distinct index paths, hidden stale output, OS-specific containment, and actual native exit/byte capture.
+The Linux-only physical case-pair control runs on a case-sensitive filesystem; command mocks do not count as
+functional tests or coverage. Full local quality validation still executes all required infrastructure and functional tests.
+
+Targeted validation reproduced the original failure and passed the corrected checker plus platform regressions
+on a case-sensitive WSL Ubuntu 26.04 filesystem with portable PowerShell 7.7. The WSL image lacks ICU and the
+.NET SDK, so this probe used process-local invariant globalization and did not run the full .NET pipeline.
+Windows executes the complete local quality pipeline with coverage. This evidence does not replace the Ubuntu
+24.04 GitHub runner rerun or authenticated Sonar verification.
+
+Dependency Review returned Forbidden while Dependency Graph was disabled, as reported by the owner. The owner
+has enabled the graph. Success must be verified on the next remote run; no evidence currently requires broader
+workflow permissions, and none are added. The required aggregate continues to reject a failed or unavailable review.
 
 PR preparation occurs before scanner begin. The single scanner-aware build uses `--no-restore`,
 `--no-incremental`, `--disable-build-servers`, and `-p:TreatWarningsAsErrors=true`. The final property is deliberate:
@@ -191,14 +224,14 @@ it does not change the approved library/project/namespace identity. No credentia
 read or configured. Supply the confirmed identifiers through variables rather than hard-coded scanner arguments.
 The owner confirms external SonarQube Cloud configuration is complete, and the repository secret and required
 repository variables below are configured. Configuration completion is distinct from successful authenticated
-execution: remote CI, analysis, coverage import, and Quality Gate validation remain pending until the first PR.
+execution: successful remote CI, analysis, coverage import, and Quality Gate validation remain pending on the PR #1 rerun.
 No secret value was retrieved or changed during this validation; no secret value is required locally.
 No GitHub Environment or additional manual approval is required by the approved current model.
 This phase does not create a Sonar project or modify remote repository settings. The following are ongoing
 configuration responsibilities, not unfinished SonarQube setup tasks:
 
 1. Preserve the configured project identity, repository binding, permissions, region, and CI-based analysis
-   settings. No project creation or key change is needed. The first PR will verify their operation together.
+   settings. No project creation or key change is needed. A successful remote run must verify their operation together.
 2. Keep CI-based .NET analysis as the configured analysis path. Actual PR/Main analysis and token authorization
    must be demonstrated through remote runs; completed settings alone do not prove execution success.
 3. Maintain the approved quality profiles, security rules, Quality Gate, and new-code definition through
@@ -223,7 +256,7 @@ The workflow supplies PR number, source branch, and base branch from GitHub even
 variables, rather than interpolating untrusted branch names into shell code. Main explicitly analyzes `main`.
 Missing Sonar or PR configuration is a blocking failure, not a reason to skip mandatory analysis.
 
-The first PR must also verify GitHub Dependency Review availability and execution for this repository.
+The PR #1 rerun must verify GitHub Dependency Review after the owner enabled Dependency Graph.
 Its failure or unavailability blocks the aggregate. No Dependency Review setting is modified automatically.
 
 ### Fork and Dependabot policy
@@ -275,7 +308,7 @@ Workflow name: **Quality**. Stable job names:
 
 The intended required aggregate is **Quality Gate**, provided by GitHub Actions. It covers the applicable PR
 dependency review and the scanner-enforced Sonar gate, and it also exists on Main. Required status-check
-configuration remains pending until actual names and the providing GitHub App are verified on the first PR.
+configuration remains pending until actual names and the providing GitHub App are verified through PR execution.
 Configure the existing Main
 ruleset only after confirming the actual check name and expected GitHub App from a real workflow run.
 Do not require a guessed Sonar application check name. Optional additional required checks must be confirmed
@@ -312,7 +345,7 @@ diagnostics remains failed through the aggregate.
 Local checks can verify syntax, action pins, SDK/tool startup, orchestration, failure propagation, and report
 configuration. External SonarQube configuration and repository secrets/variables are complete according to the
 owner. Successful GitHub execution, credential authorization, authenticated analysis, coverage import, actual
-status names, and the remote Quality Gate still require real remote runs, starting with the first pull request.
+status names, and a passing remote Quality Gate still require successful remote runs after the PR #1 corrections.
 
 ## Official references and pending validation
 
@@ -324,7 +357,7 @@ status names, and the remote Quality Gate still require real remote runs, starti
 - [Sonar PR source-checkout prerequisites](https://docs.sonarsource.com/sonarqube-cloud/analyzing-source-code/pull-request-analysis.md).
 - [Live API definitions](https://sonarcloud.io/api/webservices/list) for `api/ce/task`, `api/qualitygates/project_status`, and the measures endpoints.
 
-Pending remote verification, beginning with the first pull request: confirm the existing repository credential
+Pending remote verification on the corrected PR #1 rerun: confirm the existing repository credential
 bindings, execute CI and authenticated PR analysis, and verify the actual status-check names before configuring
 required checks. Verify metadata/CE/gate correlation, real production coverage import,
 token permissions, and full scanner-integrated compiler/analyzer enforcement. An empty functional suite

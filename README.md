@@ -17,8 +17,9 @@ and NuGet package metadata. Phase 1.2 adds reusable local quality scripts, testi
 commands, and a repository-managed pre-commit hook.
 Phase 1.3 adds PR/Main CI quality and SonarQube Cloud integration. The owner confirms external SonarQube
 Cloud configuration and GitHub repository secrets/variables are complete. Remote CI execution and Quality
-Gate validation await the first pull request. Required status checks remain pending until their actual
-names are verified through that execution. See the [CI quality guide](docs/ci-quality.md).
+Gate validation remain pending after PR #1's first failed run. Dependency Graph has since been enabled;
+the source-hygiene compatibility correction requires a remote rerun. Required status-check configuration
+still awaits verification of actual names and the providing GitHub App. See the [CI quality guide](docs/ci-quality.md).
 Phase 2.1 implements channel, transport, and provider identifier factories, the payload interface,
 and immutable message requests with three addressing modes and unit tests.
 Sending, providers, registration, routing, and result models remain planned functionality.
@@ -50,6 +51,7 @@ hm-messaging/
 │   ├── SonarVerification.Tests.ps1
 │   ├── CiQuality.Tests.ps1
 │   ├── LocalQuality.Tests.ps1
+│   ├── PlatformQuality.Tests.ps1
 │   └── Hm.Messaging.Tests/
 │       ├── Contracts/
 │       │   └── MessageRequestTests.cs
@@ -313,6 +315,12 @@ Restore uses `--force-evaluate` to avoid a no-op audit; format, build, and test 
 state, and tests reuse the Release build. Validation never formats, stages, or edits source files.
 It stops at the first blocking failure and propagates the native command's non-zero exit code.
 
+Source paths come from Git's NUL-delimited listing, including dotfiles and files beneath hidden directories.
+Metadata reads use `Get-Item -LiteralPath ... -Force` so Linux dotfiles and Windows hidden attributes do not
+hide valid inputs; their contents still undergo every normal hygiene check. Git path identity is ordinal,
+preserving case-distinct and Unicode-distinct names. Filesystem containment follows Windows case-insensitive
+and Linux case-sensitive path comparison. See the [cross-platform CI notes](docs/ci-quality.md#cross-platform-source-validation).
+
 Standalone checks are available for targeted feedback:
 
 ```powershell
@@ -367,6 +375,9 @@ It exercises text and staged-content failures, partial staging, additions/deleti
 artifacts, read-only checks, hook installation and conflicts, fail-fast behavior, and native exit-code
 propagation. Fixtures are removed in `finally` blocks.
 These infrastructure checks do not count toward the functional test minimum or production coverage.
+`tests/PlatformQuality.Tests.ps1` adds isolated hidden-file, literal-path, Git casing/Unicode, stale-output,
+filesystem-containment, and native byte/exit-code regressions. It requires PowerShell and Git, without an SDK;
+its command mocks are infrastructure controls, not functional tests or coverage.
 The baseline also runs `tests/CiQuality.Tests.ps1`, which checks CI orchestration, credentials redaction,
 coverage/gate failure handling, and the required-status aggregate using controlled command and log fixtures.
 Those checks do not perform remote Sonar analysis or create coverage reports.
@@ -464,7 +475,7 @@ no pre-push hook, packaging automation, publication, or release tooling is intro
 
 The `Quality` workflow runs for PRs targeting `main` and pushes to `main`. Its intended required aggregate
 is **Quality Gate**. Required GitHub status-check configuration remains pending until the actual names and
-providing GitHub App are verified through remote CI execution on the first pull request.
+providing GitHub App are verified through remote CI execution. PR #1's initial run failed; a corrected rerun is pending.
 It rejects failed, cancelled, missing, or skipped mandatory results. Main success is independently required
 for future release eligibility; a PR result cannot substitute for it.
 
@@ -487,8 +498,8 @@ is invented. Local validation retains unique per-run output directories and need
 
 The [CI quality guide](docs/ci-quality.md) documents execution order, action pins, credential trust assumptions,
 completed external settings, pending status checks, artifact retention, and troubleshooting. Remote GitHub
-execution, authenticated analysis, coverage import, and Quality Gate validation remain pending until the first
-pull request; local validation does not establish remote success. Main validation remains independently required
+execution, authenticated analysis, coverage import, and successful Quality Gate validation remain pending on
+the PR #1 rerun; local validation does not establish remote success. Main validation remains independently required
 after merge. The functional suite tests the Phase 2.1 contracts; an empty suite still returns exit 8.
 Gate approval now uses fresh scanner metadata, the correlated Compute Engine task, and the resulting
 analysis ID through Sonar's Web API. Only import confirmation retains a documented coverage-diagnostic fallback;
