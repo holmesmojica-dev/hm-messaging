@@ -10,8 +10,9 @@ The infrastructure is implemented. The owner confirms external SonarQube Cloud c
 repository secrets/variables are complete. PR #1's initial remote run failed during source hygiene and Dependency
 Review. Dependency Graph has since been enabled by the owner. A subsequent remote analysis, as reported by
 the owner, successfully imported Microsoft coverage but included PowerShell in its coverage denominator.
-The coverage-scope correction awaits a remote rerun; a successful complete workflow and passing Quality Gate
-are not claimed. Required status-check configuration still awaits verification of actual names and the providing
+The owner now reports a passing SonarQube Quality Gate with 1.2% new-code duplication. The assertion-helper
+refactor targets zero duplication and awaits a new remote analysis; local checks do not establish server metrics
+or complete workflow success. Required status-check configuration still awaits verification of actual names and the providing
 GitHub App. Phase 2.1 supplies meaningful
 functional tests for identifiers and message contracts. An empty suite still blocks with Microsoft Testing
 Platform exit 8. No bootstrap waiver, successful remote analysis, or release eligibility is implied by local tests.
@@ -176,6 +177,17 @@ CI regressions additionally check sanitized scanner returns and output, PR/Main 
 single structured verification result. These checks run in the normal infrastructure suite; no SDK is required
 for the standalone diagnostic regressions.
 
+`tests/Support/Assertions.ps1` contains the shared condition and expected-failure assertions used by the CI,
+structured Sonar, platform, and diagnostic suites. Each script dot-sources it after initializing its own
+assertion counter and supplies its own diagnostic prefix. This removes PR #1's duplicated assertion blocks
+(`CiQuality.Tests.ps1` lines 19-35 and `SonarVerification.Tests.ps1` lines 22-38 in the analyzed revision).
+Fixtures, environment restoration, module mocks, and test scenarios remain within their original suites.
+Expected native exit codes still require an exact match; a missing failure or missing code cannot pass.
+Diagnostic regressions run the helper in two independent child processes to verify isolated counts/prefixes,
+caller-variable access, failed-assertion behavior, strict native-code checks, and information-only output.
+The reported PR Quality Gate has passed; the duplication refactor targets zero duplication and requires a
+new remote analysis to confirm its resulting repository-wide metrics. No duplication exclusions are added.
+
 The three reported complex functions now delegate focused work: submission metadata parsing, task-context
 verification and bounded polling; CI configuration, freshness, preparation and scanner arguments; test-result
 path validation, test arguments and Microsoft coverage report validation. Helpers remain module-private.
@@ -309,8 +321,9 @@ it does not change the approved library/project/namespace identity. No credentia
 read or configured. Supply the confirmed identifiers through variables rather than hard-coded scanner arguments.
 The owner confirms external SonarQube Cloud configuration is complete, and the repository secret and required
 repository variables below are configured. Configuration completion is distinct from successful authenticated
-execution: Microsoft coverage import has been confirmed in the reported remote analysis, while successful
-overall CI and the Quality Gate with the corrected coverage scope remain pending on the PR #1 rerun.
+execution: Microsoft coverage import and a passing PR Sonar gate are confirmed by the owner's remote reports.
+The current duplication refactor still requires a fresh remote analysis and gate; full workflow status and Main
+validation must be verified independently.
 No secret value was retrieved or changed during this validation; no secret value is required locally.
 No GitHub Environment or additional manual approval is required by the approved current model.
 This phase does not create a Sonar project or modify remote repository settings. The following are ongoing
@@ -430,8 +443,9 @@ diagnostics remains failed through the aggregate.
 
 Local checks can verify syntax, action pins, SDK/tool startup, orchestration, failure propagation, and report
 configuration. External SonarQube configuration and repository secrets/variables are complete according to the
-owner. The owner-reported remote analysis confirms coverage import. Corrected server coverage scope, continued
-PowerShell analysis, actual status names, and a passing complete workflow/Quality Gate still require remote verification.
+owner. The owner reports successful coverage import and a passing PR Sonar gate. The duplication refactor's
+server metrics, continued PowerShell analysis, actual status names, and complete workflow status require remote
+verification. Main analysis remains independently required.
 
 ## Official references and pending validation
 

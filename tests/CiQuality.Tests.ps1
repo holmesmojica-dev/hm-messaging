@@ -16,23 +16,7 @@ $environmentNames = @('SONAR_ORGANIZATION','SONAR_PROJECT_KEY','SONAR_TOKEN','SO
 $original = @{}
 foreach ($name in $environmentNames) { $original[$name] = [Environment]::GetEnvironmentVariable($name) }
 
-function Assert-Check {
-    param([bool]$Condition, [string]$Label)
-    if (-not $Condition) { throw "CI regression failed: $Label" }
-    $script:assertions++
-    Write-Information -InformationAction Continue -MessageData "PASS: $Label."
-}
-
-function Assert-Rejected {
-    param([scriptblock]$Action, [string]$Label, [int]$ExitCode = 0)
-    $caught = $false
-    try { $null = & $Action *>&1 }
-    catch {
-        $caught = $true
-        if ($ExitCode -ne 0 -and $_.Exception.Data['ExitCode'] -ne $ExitCode) { throw "${Label}: native exit code was not preserved." }
-    }
-    Assert-Check $caught $Label
-}
+. (Join-Path $PSScriptRoot 'Support/Assertions.ps1') -AssertionFailurePrefix 'CI regression failed'
 
 function Assert-AnalysisScope {
     param([string[]]$Arguments, [string]$Phase)

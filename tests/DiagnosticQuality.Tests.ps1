@@ -11,16 +11,53 @@ $fixture = Join-Path $parent ([guid]::NewGuid().ToString('N'))
 $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
 $assertions = 0
 
-function Assert-Check {
-    param([bool]$Condition, [string]$Label)
-    if (-not $Condition) { throw "Diagnostic regression failed: $Label" }
-    $script:assertions++
-    Write-Information -MessageData "PASS: $Label." -InformationAction Continue
-}
+. (Join-Path $PSScriptRoot 'Support/Assertions.ps1') -AssertionFailurePrefix 'Diagnostic regression failed'
 
 try {
     New-Item -ItemType Directory -Path $fixture -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $root 'global.json') -Destination $fixture
+    $assertionProbe = Join-Path $fixture 'assertion-scope.ps1'
+    $assertionCode = @'
+param([string]$Helper, [string]$Prefix, [string]$InformationPath)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$assertions = 0
+. $Helper -AssertionFailurePrefix $Prefix
+$expectedCode = 37
+$values = @(& {
+    Assert-Check $true 'Condition accepted'
+    Assert-Rejected {
+        $failure = [Exception]::new('Controlled native failure.')
+        $failure.Data['ExitCode'] = $expectedCode
+        throw $failure
+    } 'Native failure accepted' $expectedCode
+    Assert-Rejected { throw 'Controlled failure without a native code.' } 'Ordinary failure accepted'
+} 6> $InformationPath)
+$messages = [Collections.Generic.List[string]]::new()
+foreach ($action in @(
+    { Assert-Check $false 'False condition' },
+    { Assert-Rejected { 'Success is not a rejection' } 'Missing failure' },
+    { Assert-Rejected { throw 'No native code' } 'Missing native code' $expectedCode },
+    { Assert-Rejected { $failure = [Exception]::new('Wrong native code'); $failure.Data['ExitCode'] = 38; throw $failure } 'Wrong native code' $expectedCode }
+)) {
+    try { & $action } catch { $messages.Add($_.Exception.Message) }
+}
+[pscustomobject]@{ Count=$assertions; SuccessValues=$values.Count; Failures=$messages.ToArray() } | ConvertTo-Json -Compress
+'@
+    [IO.File]::WriteAllText($assertionProbe, $assertionCode + "`n", [Text.UTF8Encoding]::new($false))
+    foreach ($prefix in @('First isolated suite', 'Second isolated suite')) {
+        $probeInformation = Join-Path $fixture 'assertion-information.log'
+        $probe = Invoke-CapturedCommand pwsh @('-NoProfile', '-File', $assertionProbe,
+            (Join-Path $PSScriptRoot 'Support/Assertions.ps1'), $prefix, $probeInformation) $fixture
+        if ($probe.ExitCode -ne 0) { throw "Assertion scope probe failed: $($probe.ErrorText)" }
+        $result = $probe.Text | ConvertFrom-Json
+        Assert-Check ($result.Count -eq 3 -and $result.SuccessValues -eq 0 -and $result.Failures.Count -eq 4 -and
+            @($result.Failures | Where-Object { -not $_.StartsWith($prefix + ': ', [StringComparison]::Ordinal) }).Count -eq 0 -and
+            $result.Failures[0].Contains('False condition') -and $result.Failures[1].Contains('Missing failure') -and
+            $result.Failures[2].Contains('Missing native code') -and $result.Failures[3].Contains('Wrong native code') -and
+            @(Get-Content -LiteralPath $probeInformation).Count -eq 3) `
+            "$prefix preserves assertion counts, caller variables, failure labels, strict exit checks, and information-only diagnostics"
+    }
     $information = Join-Path $fixture 'native-information.log'
     $values = @(Invoke-QualityCommand pwsh @('-NoProfile', '-Command', '[Console]::Out.Write("native result")') 6> $information)
     Assert-Check ($values.Count -eq 1 -and $values[0] -ceq 'native result' -and

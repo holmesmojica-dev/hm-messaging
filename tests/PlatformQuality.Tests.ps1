@@ -38,19 +38,7 @@ function Write-Text {
     finally { $stream.Dispose() }
 }
 
-function Assert-Check {
-    param([bool]$Condition, [string]$Label)
-    if (-not $Condition) { throw "Platform regression failed: $Label" }
-    $script:assertions++
-    Write-Information -InformationAction Continue -MessageData "PASS: $Label."
-}
-
-function Assert-Rejected {
-    param([scriptblock]$Action, [string]$Label)
-    $rejected = $false
-    try { $null = & $Action *>&1 } catch { $rejected = $true }
-    Assert-Check $rejected $Label
-}
+. (Join-Path $PSScriptRoot 'Support/Assertions.ps1') -AssertionFailurePrefix 'Platform regression failed'
 
 function Get-SourceState {
     $gitDirectory = (Join-Path $fixture '.git') + [IO.Path]::DirectorySeparatorChar

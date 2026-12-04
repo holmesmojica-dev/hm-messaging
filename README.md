@@ -16,9 +16,9 @@ Phase 1.1 establishes the solution, library and test project foundation, shared 
 and NuGet package metadata. Phase 1.2 adds reusable local quality scripts, testing and coverage
 commands, and a repository-managed pre-commit hook.
 Phase 1.3 adds PR/Main CI quality and SonarQube Cloud integration. The owner confirms external SonarQube
-Cloud configuration and GitHub repository secrets/variables are complete. Remote CI execution and Quality
-Gate validation remain pending after PR #1's first failed run. Subsequent remote analysis confirmed Microsoft
-coverage import but counted PowerShell infrastructure in coverage; the corrected scope requires a remote rerun.
+Cloud configuration and GitHub repository secrets/variables are complete. After PR #1's initial failed run
+and coverage-scope correction, the owner reports a passing SonarQube Quality Gate with 1.2% new-code duplication.
+The assertion-helper refactor targets zero duplication and awaits a new remote analysis to confirm its metrics.
 Dependency Graph has been enabled. Required status-check configuration
 still awaits verification of actual names and the providing GitHub App. See the [CI quality guide](docs/ci-quality.md).
 Phase 2.1 implements channel, transport, and provider identifier factories, the payload interface,
@@ -54,6 +54,8 @@ hm-messaging/
 │   ├── LocalQuality.Tests.ps1
 │   ├── PlatformQuality.Tests.ps1
 │   ├── DiagnosticQuality.Tests.ps1
+│   ├── Support/
+│   │   └── Assertions.ps1
 │   └── Hm.Messaging.Tests/
 │       ├── Contracts/
 │       │   └── MessageRequestTests.cs
@@ -382,6 +384,9 @@ filesystem-containment, and native byte/exit-code regressions. It requires Power
 its command mocks are infrastructure controls, not functional tests or coverage.
 `tests/DiagnosticQuality.Tests.ps1` verifies visible, independently redirectable information diagnostics,
 clean success-stream return values, and native output/error/exit-code preservation without an SDK.
+The CI, structured Sonar, platform, and diagnostic suites reuse `tests/Support/Assertions.ps1` for condition
+and expected-failure assertions while retaining separate counters, diagnostic prefixes, fixtures, and mocks.
+Diagnostic regressions also verify the helper's isolation and strict native exit-code checks in child processes.
 Quality scripts use `Write-Information -InformationAction Continue` for diagnostics; native output and
 intentional return values retain stream 1. See [PowerShell diagnostics and maintainability](docs/ci-quality.md#powershell-diagnostics-and-maintainability).
 The baseline also runs `tests/CiQuality.Tests.ps1`, which checks CI orchestration, credentials redaction,
@@ -489,7 +494,8 @@ no pre-push hook, packaging automation, publication, or release tooling is intro
 
 The `Quality` workflow runs for PRs targeting `main` and pushes to `main`. Its intended required aggregate
 is **Quality Gate**. Required GitHub status-check configuration remains pending until the actual names and
-providing GitHub App are verified through remote CI execution. PR #1's initial run failed; a corrected rerun is pending.
+providing GitHub App are verified through remote CI execution. The owner reports PR #1's Sonar gate has passed;
+the current duplication refactor still requires a remote rerun.
 It rejects failed, cancelled, missing, or skipped mandatory results. Main success is independently required
 for future release eligibility; a PR result cannot substitute for it.
 
@@ -503,7 +509,7 @@ are not inherently trustworthy; executable workflow, script, MSBuild, test, and 
 Removing a token from child environments only reduces accidental inheritance; the parent can still access it.
 Reassess this model before adding collaborators, write-enabled integrations, or untrusted automation.
 Fork/Dependabot analysis remains blocking pending an approved secure contribution policy. The workflow does
-not modify repository settings or Sonar projects; authenticated operation remains unverified.
+not modify repository settings or Sonar projects; local fixtures do not verify credential authorization.
 
 CI uses the pinned .NET scanner, existing Microsoft Code Coverage XML settings, and deterministic report paths
 under `TestResults/ci/coverage/`. Missing tests, coverage/import failures, and a failed or unverifiable Sonar gate
@@ -511,10 +517,10 @@ block success. HM Engineering prescribes no numeric coverage threshold; no perce
 is invented. Local validation retains unique per-run output directories and needs no Sonar credentials.
 
 The [CI quality guide](docs/ci-quality.md) documents execution order, action pins, credential trust assumptions,
-completed external settings, pending status checks, artifact retention, and troubleshooting. Remote GitHub
-execution and successful Quality Gate validation with the corrected coverage scope remain pending on the
-PR #1 rerun. Microsoft coverage import is confirmed by the reported remote analysis; local validation does
-not establish corrected server metrics or a passing gate. Main validation remains independently required
+completed external settings, pending status checks, artifact retention, and troubleshooting. Microsoft coverage
+import and a passing PR Sonar gate are confirmed by the owner's remote reports. The duplication refactor's
+server metrics and gate still require a fresh remote analysis; local validation cannot establish them.
+Main validation remains independently required
 after merge. The functional suite tests the Phase 2.1 contracts; an empty suite still returns exit 8.
 Gate approval now uses fresh scanner metadata, the correlated Compute Engine task, and the resulting
 analysis ID through Sonar's Web API. Only import confirmation retains a documented coverage-diagnostic fallback;
@@ -552,7 +558,7 @@ The authoritative standards are maintained in
 Repository text uses UTF-8 without a BOM and LF line endings. No SDK pinning or repository-wide
 encoding policy is prescribed by the current HM standards; these settings make local builds and
 formatting explicit and consistent. CI quality infrastructure is implemented, with required external
-configuration complete and corrected remote CI/Quality Gate verification pending. Delivery controls must be
+configuration complete and remote verification of the duplication refactor pending. Delivery controls must be
 established before publication.
 
 ## License

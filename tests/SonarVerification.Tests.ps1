@@ -19,23 +19,7 @@ $token = 'controlled-verification-value'
 $revision = 'a' * 40
 $log = 'Coverage Report Statistics: 1 files, 1 main files, 1 main files with coverage'
 
-function Assert-Check {
-    param([bool]$Condition, [string]$Label)
-    if (-not $Condition) { throw "Structured verification regression failed: $Label" }
-    $script:assertions++
-    Write-Information -InformationAction Continue -MessageData "PASS: $Label."
-}
-
-function Assert-Rejected {
-    param([scriptblock]$Action, [string]$Label, [int]$ExitCode = 0)
-    $caught = $false
-    try { $null = & $Action *>&1 }
-    catch {
-        $caught = $true
-        if ($ExitCode -ne 0 -and $_.Exception.Data['ExitCode'] -ne $ExitCode) { throw "${Label}: exit code was not preserved." }
-    }
-    Assert-Check $caught $Label
-}
+. (Join-Path $PSScriptRoot 'Support/Assertions.ps1') -AssertionFailurePrefix 'Structured verification regression failed'
 
 function Write-Metadata {
     param([string]$Text = "projectKey=fixture-project`nserverUrl=https://sonarcloud.io`nceTaskId=task-current`n")
