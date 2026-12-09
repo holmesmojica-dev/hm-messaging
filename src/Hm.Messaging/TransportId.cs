@@ -1,13 +1,14 @@
 namespace Hm.Messaging;
 
-/// <summary>Identifies a messaging transport by an immutable, nonblank string.</summary>
+/// <summary>Identifies a messaging transport within a channel by an immutable, nonblank string.</summary>
 /// <remarks>
 /// Values are caller-supplied, never randomly generated. Equality is ordinal and case-sensitive.
 /// Accepted values are preserved without trimming,
-/// case conversion, or Unicode normalization. Multiple provider instances of one transport may share this identity; no transports are predefined.
-/// Reverse-domain namespace names such as <c>org.example.transports.primary</c> are recommended to reduce
-/// accidental collisions, but are not a validation rule. Names are independent of <see cref="ChannelId" />;
-/// dots establish no hierarchy or prefix matching.
+/// case conversion, or Unicode normalization. Logical transport identity is the combination of
+/// <see cref="ChannelId" /> and this transport value. The same value may be used in different channels
+/// without identifying one global transport. Multiple provider instances may share the same channel
+/// and transport identifiers; no transports are predefined. Reverse-domain naming and global uniqueness
+/// are not required. Dots establish no hierarchy or prefix matching.
 /// Example values are illustrative only; concrete transport identifiers and provider-specific examples
 /// belong to their corresponding packages. No relationship is inferred from channel or transport names.
 /// As a reference type, its default value is <see langword="null" />, not an invalid identifier instance.
@@ -16,10 +17,10 @@ namespace Hm.Messaging;
 /// <code>
 /// using Hm.Messaging;
 ///
-/// var first = TransportId.Create("org.example.transports.primary");
-/// var second = TransportId.Create("org.example.transports.primary");
-/// bool sameTransport = first == second; // true
-/// string transportName = first.Value; // "org.example.transports.primary"
+/// var first = TransportId.Create("primary");
+/// var second = TransportId.Create("primary");
+/// bool sameValue = first == second; // true; compare channels too for logical transport identity
+/// string transportName = first.Value; // "primary"
 /// </code>
 /// </example>
 /// <seealso cref="MessageRequest.TransportId" />
@@ -48,6 +49,7 @@ public sealed class TransportId : IEquatable<TransportId>
     /// <summary>Compares this identifier with another transport identifier.</summary>
     /// <param name="other">The identifier to compare, or <see langword="null" />.</param>
     /// <returns><see langword="true" /> when both values are ordinally equal; otherwise, <see langword="false" />.</returns>
+    /// <remarks>This compares transport values only. Logical transport identity also requires equal channel identifiers.</remarks>
     public bool Equals(TransportId? other)
     {
         return other is not null && string.Equals(Value, other.Value, StringComparison.Ordinal);
