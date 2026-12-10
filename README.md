@@ -23,7 +23,12 @@ Dependency Graph has been enabled. Required status-check configuration
 still awaits verification of actual names and the providing GitHub App. See the [CI quality guide](docs/ci-quality.md).
 Phase 2.1 implements channel, transport, and provider identifier factories, the payload interface,
 and immutable message requests with three addressing modes and unit tests.
-Sending, providers, registration, routing, and result models remain planned functionality.
+The Validation & Error Contracts milestone adds sealed `ErrorCode`, static `CoreErrorCodeCatalog`,
+`Hm.Messaging.Abstractions.ErrorCodeCatalog`, `ValidationError`,
+`ValidationResult`, `MessageError`, and `MessagingException`. These are data contracts, not sending behavior.
+Phase 2.2 adds the provider interface, per-provider acceptance results, and immutable provider metadata.
+Phase 2.3 adds individual and aggregate message results, their status enums, and the messaging interface.
+Concrete providers, registration, routing, scheduling, and messaging orchestration remain planned functionality.
 There is no released package to install from this setup.
 
 The library assembly and namespace are `Hm.Messaging`. Its NuGet package identity is
@@ -42,11 +47,27 @@ hm-messaging/
 │   └── ci-quality.md
 ├── src/
 │   └── Hm.Messaging/
+│       ├── Abstractions/
+│       │   └── ErrorCodeCatalog.cs
 │       ├── ChannelId.cs
+│       ├── ErrorCode.cs
 │       ├── IMessagePayload.cs
+│       ├── IMessagingProvider.cs
+│       ├── IMessaging.cs
+│       ├── MessageError.cs
 │       ├── MessageRequest.cs
+│       ├── MessageResult.cs
+│       ├── MessageStatus.cs
+│       ├── CoreErrorCodeCatalog.cs
+│       ├── MessagingException.cs
+│       ├── MessagingResult.cs
+│       ├── MessagingStatus.cs
 │       ├── ProviderId.cs
+│       ├── ProviderInfo.cs
+│       ├── ProviderSendResult.cs
 │       ├── TransportId.cs
+│       ├── ValidationError.cs
+│       ├── ValidationResult.cs
 │       └── Hm.Messaging.csproj
 ├── tests/
 │   ├── SonarVerification.Tests.ps1
@@ -58,6 +79,23 @@ hm-messaging/
 │   │   └── Assertions.ps1
 │   └── Hm.Messaging.Tests/
 │       ├── Contracts/
+│       │   ├── Errors/
+│       │   │   ├── ErrorCodeTests.cs
+│       │   │   ├── ErrorCodeCatalogTests.cs
+│       │   │   ├── CoreErrorCodeCatalogTests.cs
+│       │   │   ├── ValidationErrorTests.cs
+│       │   │   ├── ValidationResultTests.cs
+│       │   │   ├── MessageErrorTests.cs
+│       │   │   ├── MessagingExceptionTests.cs
+│       │   │   └── TestErrorCodeCatalog.cs
+│       │   ├── Providers/
+│       │   │   ├── ProviderInfoTests.cs
+│       │   │   └── ProviderSendResultTests.cs
+│       │   ├── Messaging/
+│       │   │   ├── MessageResultTests.cs
+│       │   │   ├── MessageRoutingResultTests.cs
+│       │   │   ├── MessagingResultTests.cs
+│       │   │   └── ResultSamples.cs
 │       │   └── MessageRequestTests.cs
 │       ├── Identifiers/
 │       │   ├── ChannelIdTests.cs
@@ -78,6 +116,7 @@ hm-messaging/
 │   ├── test.ps1
 │   └── validate.ps1
 ├── Hm.Messaging.slnx
+├── AGENTS.md
 ├── Directory.Build.props
 ├── Directory.Build.targets
 ├── Directory.Packages.props
@@ -107,7 +146,7 @@ the assembly for IntelliSense. See also [tests and coverage](#tests-and-coverage
 | Contract | Responsibility and result |
 | --- | --- |
 | `ChannelId.Create(string value)` | Returns an immutable communication-channel identity with the exact supplied string in read-only `Value`. |
-| `TransportId.Create(string value)` | Returns an immutable transport-implementation identity with the exact supplied string in read-only `Value`. Multiple provider instances can share it. |
+| `TransportId.Create(string value)` | Returns an immutable transport value relative to a channel, retaining the exact string in read-only `Value`. Logical identity is the pair of ChannelId and TransportId; multiple instances may share that pair. |
 | `ProviderId.Create()` | Returns a new provider-instance identity with a generated, nonempty GUID in read-only `Value`. Retain the object for future registration and addressing. |
 
 All three are sealed classes with private constructors, `IEquatable<T>`, object equality, consistent
@@ -122,13 +161,16 @@ values can still have hash collisions. Hash codes are for in-process collections
 `default(ChannelId)`, `default(TransportId)`, and `default(ProviderId)` are null references, not usable instances.
 An identifier differs from null; two null references compare equal with `==`.
 
-Reverse-domain namespace naming is recommended to minimize accidental collisions. Examples include
-`com.example.channels.alpha` for a channel and `org.example.transports.primary` or
-`org.example.transports.secondary` for transports. These are invented, neutral examples, not predefined values.
-This is a naming convention, not a grammar enforced by Core. Concrete channel, transport, and provider-specific
-identifiers and usage examples belong in their corresponding packages.
-No identifiers or enumerations are predefined. ChannelId and TransportId are independent types; similar
-text does not imply hierarchy, inheritance, prefix matching, or routing. Transport identities are never random.
+Reverse-domain naming is recommended for ChannelId to minimize accidental collisions, for example
+`com.example.channels.alpha`. TransportId is relative to that channel: values such as `primary` or `secondary`
+require neither a reverse-domain prefix nor global uniqueness. Logical transport identity is the combination
+of ChannelId and TransportId. Equal transport values in different channels do not denote one global transport;
+`TransportId.Equals` itself still compares only its exact string value. Compare the channel as well when
+identifying a logical transport. Multiple provider instances may share both channel and transport identifiers.
+These values are invented, neutral examples, not predefined identifiers or a grammar enforced by Core.
+Concrete identifiers and provider-specific usage belong in the corresponding packages. ChannelId and
+TransportId remain separate types: text establishes no hierarchy, inheritance, or prefix-based routing.
+Transport values are supplied explicitly and are never randomly generated.
 
 ### Payload and request contracts
 
@@ -185,8 +227,8 @@ using ConsumerExamples;
 using Hm.Messaging;
 
 var channel = ChannelId.Create("com.example.channels.alpha");
-var primaryTransport = TransportId.Create("org.example.transports.primary");
-var secondaryTransport = TransportId.Create("org.example.transports.secondary");
+var primaryTransport = TransportId.Create("primary");
+var secondaryTransport = TransportId.Create("secondary");
 var providerA = ProviderId.Create();
 IMessagePayload payload = new ExamplePayload(channel, "Sample content");
 
@@ -198,7 +240,7 @@ MessageRequest reused = viaPrimary;
 Console.WriteLine(reused.RequestId == viaPrimary.RequestId); // True
 Console.WriteLine(oneProvider.ProviderId!.Value); // Retained provider identity.
 Console.WriteLine(allForChannel.Payload.ChannelId.Value); // com.example.channels.alpha
-Console.WriteLine(viaSecondary.TransportId!.Value); // org.example.transports.secondary
+Console.WriteLine(viaSecondary.TransportId!.Value); // secondary
 
 namespace ConsumerExamples
 {
@@ -223,15 +265,15 @@ These labels do not denote concrete implementations, predefined identifiers, or 
 
 | Provider instance | ChannelId | TransportId |
 | --- | --- | --- |
-| Instance A (the retained `providerA`) | `com.example.channels.alpha` | `org.example.transports.primary` |
-| Instance B (a separate ProviderId) | `com.example.channels.alpha` | `org.example.transports.primary` |
-| Instance C (a separate ProviderId) | `com.example.channels.alpha` | `org.example.transports.secondary` |
-| Instance D (a separate ProviderId) | `com.example.channels.alpha` | `org.example.transports.secondary` |
-| Instance E (a separate ProviderId) | `com.example.channels.alpha` | `org.example.transports.tertiary` |
+| Instance A (the retained `providerA`) | `com.example.channels.alpha` | `primary` |
+| Instance B (a separate ProviderId) | `com.example.channels.alpha` | `primary` |
+| Instance C (a separate ProviderId) | `com.example.channels.alpha` | `secondary` |
+| Instance D (a separate ProviderId) | `com.example.channels.alpha` | `secondary` |
+| Instance E (a separate ProviderId) | `com.example.channels.alpha` | `tertiary` |
 
 With the approved future routing semantics, `allForChannel` would select all five; `oneProvider` only Instance A;
 `viaPrimary` Instances A and B; and `viaSecondary` Instances C and D. A request constructed with
-`TransportId.Create("org.example.transports.tertiary")` would select Instance E. None of these selections is
+`TransportId.Create("tertiary")` would select Instance E. None of these selections is
 executed today: MessageRequest only records criteria and does not inspect concrete implementation types.
 
 ### Compare independent identifiers
@@ -245,9 +287,9 @@ Console.WriteLine(channel == ChannelId.Create("com.example.channels.alpha")); //
 Console.WriteLine(channel == ChannelId.Create("com.example.channels.Alpha")); // False
 Console.WriteLine(channel == ChannelId.Create("com.example.channels.alpha.variant")); // False; no prefix matching.
 Console.WriteLine(channel == ChannelId.Create(" com.example.channels.alpha ")); // False; no trimming.
-var transport = TransportId.Create("org.example.transports.primary");
-Console.WriteLine(transport == TransportId.Create("org.example.transports.primary")); // True
-Console.WriteLine(transport == TransportId.Create("org.example.transports.primary.variant")); // False
+var transport = TransportId.Create("primary");
+Console.WriteLine(transport == TransportId.Create("primary")); // True
+Console.WriteLine(transport == TransportId.Create("primary.variant")); // False
 var provider = ProviderId.Create();
 ProviderId retained = provider;
 Console.WriteLine(provider == retained); // True
@@ -255,17 +297,610 @@ Console.WriteLine(provider == retained); // True
 
 ### Planned provider discovery, routing, and isolation
 
-The following decisions preserve architectural continuity only; these APIs and behaviors are not implemented:
+The following runtime behaviors preserve architectural continuity; their contracts are defined, but no
+provider discovery, routing, or isolation implementation is supplied:
 
-- `IMessagingProvider` will expose ProviderId, ChannelId, and TransportId. Each implementation declares its
-  channel and transport identities; concrete official provider implementations remain encapsulated.
-- `IMessaging.GetProviders()` will be a single parameterless method returning a read-only collection of
-  immutable descriptors containing exclusively ProviderId, ChannelId, and TransportId. Consumers will filter
+- `IMessaging.GetProviders()` is the single parameterless discovery contract, returning a read-only collection of
+  immutable `ProviderInfo` descriptors containing exclusively ProviderId, ChannelId, and TransportId. Consumers will filter
   with LINQ. No additional discovery overloads, concrete instances/types, credentials, or configuration are exposed.
 - Core will match exact identifier equality without namespace parsing, hierarchy, prefixes, or concrete-type inspection.
 - Each selected provider's `ValidatePayload` will check payload type compatibility and provider-specific content
   before that provider sends. Failure prevents sending only through that provider; other selected providers
   continue independently. There will be no all-or-nothing validation barrier.
+
+## Validation and error contracts
+
+The contracts below are implemented in `Hm.Messaging`, with the external catalog base in
+`Hm.Messaging.Abstractions`. They let consumers inspect failures and
+provider developers describe validation problems without depending on a concrete channel or transport.
+They do not implement sending, routing, error conversion, or recovery orchestration.
+XML documentation is generated alongside the assembly for IntelliSense and NuGet packaging.
+
+| Public API | Purpose and result |
+| --- | --- |
+| `sealed ErrorCode` | Holds a nonblank immutable `Value` and internal catalog identity; implements `IEquatable<ErrorCode>`, typed/object equality, hashing, `==`, `!=`, and `ToString()`. Construction is private; the only factory is internal `Create(string value, Type catalogType)`. |
+| `static CoreErrorCodeCatalog` | Exposes the eight Core codes below as static read-only `ErrorCode` properties. It is independent of the external catalog base and uses its own type as catalog identity. |
+| `abstract Hm.Messaging.Abstractions.ErrorCodeCatalog` | Provides a protected parameterless constructor and protected nonvirtual instance method `ErrorCode Create(string value)`. It captures the concrete catalog type and delegates creation to Core, without exposing state or Core members. |
+| `new ValidationError(ErrorCode code, string message, string? affectedElement = null)` | Creates a read-only validation problem with `Code`, `Message`, and optional `AffectedElement`. |
+| `ValidationResult.Success()` | Returns a valid result with an empty, unmodifiable `IReadOnlyList<ValidationError> Errors`. |
+| `ValidationResult.Failure(IEnumerable<ValidationError> errors)` | Returns an invalid result containing an immutable snapshot of one or more errors. Construction is private and `IsValid` is computed from `Errors.Count == 0`. |
+| `new MessageError(ErrorCode code, string message, bool isTransient = false, string? affectedElement = null, MessagingException? exception = null)` | Creates a returned error with read-only `Code`, `Message`, `IsTransient`, `AffectedElement`, and `Exception`. |
+| `new MessagingException(ErrorCode code, string message, Exception? innerException = null)` | Creates an exception with the supplied message/cause and only one additional domain property, read-only `Code`. |
+
+### Inspecting and comparing codes
+
+An error's identity is its **originating catalog type plus its exact ordinal string value**. Comparisons
+are case-sensitive and do not trim or normalize strings. Independently created codes from the same catalog
+type with equal values compare equal. Identical text from different catalog types does not. Every code has
+the same sealed `ErrorCode` runtime type; its originating catalog type is retained internally. Core owns
+all equality and hashing behavior; external catalogs neither inherit `ErrorCode` nor implement comparison logic.
+
+`==`, `!=`, typed `Equals`, and object `Equals` agree. A non-null code differs from null, and two null references
+compare equal with `==`. An instance call such as `code.Equals(other)` is valid C# syntax, although nullable
+analysis may warn if `code` could be null. If `code` is null, the direct call throws `NullReferenceException`
+at runtime. Passing null as `other` to a non-null code's `Equals` instead returns false. The equality operators
+handle null operands safely. Equal codes have equal hashes; unequal codes can collide. Hashes support
+in-process collections and are not persistent IDs.
+`Value` and `ToString()` expose the original text, not a localized message or serialized polymorphic identity.
+
+```csharp
+using System;
+using System.Collections.Generic;
+using Hm.Messaging;
+
+ErrorCode code = CoreErrorCodeCatalog.ProviderNotFound;
+Console.WriteLine(code.Value); // PROVIDER_NOT_FOUND
+Console.WriteLine(code == CoreErrorCodeCatalog.ProviderNotFound); // True
+Console.WriteLine(code != CoreErrorCodeCatalog.ChannelMismatch); // True
+Console.WriteLine(code.Equals(CoreErrorCodeCatalog.ProviderNotFound)); // True
+ErrorCode? absent = null;
+Console.WriteLine(code == absent); // False
+Console.WriteLine(absent == null); // True
+
+var explanations = new Dictionary<ErrorCode, string>
+{
+    [CoreErrorCodeCatalog.ProviderNotFound] = "Review the selected provider instance."
+};
+Console.WriteLine(explanations[code]);
+var distinctCodes = new HashSet<ErrorCode> { code, CoreErrorCodeCatalog.ProviderNotFound };
+Console.WriteLine(distinctCodes.Count); // 1
+```
+
+The initial catalog defines meanings for future orchestration; declaring a code does not implement that behavior:
+
+| `CoreErrorCodeCatalog` property | Exact `Value` | Meaning and planned context |
+| --- | --- | --- |
+| `ProviderNotFound` | `PROVIDER_NOT_FOUND` | The addressed provider instance is not registered; an unattempted routing result. |
+| `ChannelNotRegistered` | `CHANNEL_NOT_REGISTERED` | The payload channel has no registered providers; an unattempted routing result. |
+| `ChannelMismatch` | `CHANNEL_MISMATCH` | The addressed provider has a different channel; an unattempted routing result. |
+| `TransportNotFound` | `TRANSPORT_NOT_FOUND` | No provider has the selected transport within the payload channel; an unattempted routing result. |
+| `NullRequest` | `NULL_REQUEST` | A request, request sequence, or element is null at the send boundary; a thrown `MessagingException`. |
+| `EmptyRequests` | `EMPTY_REQUESTS` | A send call has no requests; a thrown `MessagingException`. |
+| `DuplicateRequestId` | `DUPLICATE_REQUEST_ID` | One send call contains repeated request IDs; a thrown `MessagingException`. |
+| `UnexpectedFailure` | `UNEXPECTED_FAILURE` | An unexpected isolated failure retained in an error, or a critical failure thrown to the consumer. |
+
+### Inspecting validation results
+
+Use one `ValidationError` per problem and preserve element context when it helps the consumer. Affected-element
+strings have no Core-defined syntax. The optional value is retained exactly, including null or blank strings.
+`ValidationResult.Success()` has no errors. `Failure(errors)` requires a nonempty, non-null sequence without
+null elements and enumerates it once. It preserves order, repeated errors, and original error references.
+An array or list supplied by the caller can change later without changing the result. Consumers cannot mutate
+the result through a cast to a collection interface. `IsValid` cannot contradict `Errors`.
+
+```csharp
+using System;
+using System.Collections.Generic;
+using Hm.Messaging;
+
+ValidationResult valid = ValidationResult.Success();
+Console.WriteLine(valid.IsValid); // True
+var input = new List<ValidationError>
+{
+    new(CoreErrorCodeCatalog.ChannelMismatch, "The payload channel is incompatible.", "ChannelId")
+};
+ValidationResult invalid = ValidationResult.Failure(input);
+input.Clear(); // The snapshot in invalid is unaffected.
+Console.WriteLine(invalid.IsValid); // False
+foreach (ValidationError error in invalid.Errors)
+{
+    Console.WriteLine($"{error.Code.Value}: {error.Message} ({error.AffectedElement})");
+}
+```
+
+Future Core orchestration will map **each** `ValidationError` to an independent `MessageError`, preserving
+its code, message, and affected element and setting `IsTransient` to false. Those errors will remain grouped
+within the corresponding send result. Validation failure will prevent only that provider's send; independent
+operations will continue. This conversion and send execution remain unimplemented; explicit construction
+of individual outcomes and their aggregate is available through the [messaging result contracts](#messaging-outcome-statuses).
+
+### Returned errors, captured exceptions, and thrown exceptions
+
+Expected failures are represented as returned errors. A `MessageError` may retain a controlled
+`MessagingException`; inspect `Exception.InnerException` for the original cause when available. Merely
+constructing or retaining the exception does not throw it. Error properties are read-only, but the original
+exception reference is not cloned or frozen; consumers remain responsible for inherited mutable exception state.
+The error code, optional exception code, affected element, and transient flag are independently supplied.
+
+`IsTransient` defaults to false. True means only that the failure may be temporary: it neither guarantees
+recovery nor authorizes an automatic retry. Core supplies no retry mechanism or deduplication guarantee.
+
+```csharp
+using System;
+using Hm.Messaging;
+
+var original = new InvalidOperationException("An operation failed unexpectedly.");
+var captured = new MessagingException(CoreErrorCodeCatalog.UnexpectedFailure,
+    "The operation could not complete.", original);
+var error = new MessageError(captured.Code, captured.Message, exception: captured);
+Console.WriteLine(error.Exception?.Code.Value); // UNEXPECTED_FAILURE
+Console.WriteLine(error.Exception?.InnerException?.Message); // Original cause
+Console.WriteLine(error.IsTransient); // False
+
+// Demonstrate the exception contract directly; no sending API is implemented yet.
+try
+{
+    throw new MessagingException(CoreErrorCodeCatalog.NullRequest, "A request is required.");
+}
+catch (MessagingException failure)
+{
+    if (failure.Code == CoreErrorCodeCatalog.NullRequest)
+    {
+        Console.WriteLine(failure.Message);
+    }
+}
+```
+
+In planned orchestration, unexpected isolated exceptions from validation or sending will be wrapped and
+returned through `MessageError.Exception`, retaining their original `InnerException` while independent operations
+continue. Globally invalid requests or critical failures that prevent safe continuation will instead require
+throwing `MessagingException` before sending or when safe continuation is impossible. Consumer-requested
+cancellation will remain `OperationCanceledException`, unwrapped. This phase implements none of that handling.
+Construction/configuration failures retain appropriate standard .NET exceptions rather than orchestration errors.
+
+### Extending error codes as a provider developer
+
+In a consumer or provider assembly, derive a sealed catalog from `Hm.Messaging.Abstractions.ErrorCodeCatalog`
+with a private constructor and static read-only properties of type `ErrorCode`. Initialize independent codes
+through the inherited protected instance `Create(string value)` method. It captures `GetType()` and delegates
+to Core's internal factory. Consumers cannot construct or inherit `ErrorCode`, call its internal factory,
+or supply another catalog's identity. The base exposes no state and no Core code members.
+
+Use `{ComponentName}ErrorCodeCatalog` for official components; this naming convention is recommended for
+third-party catalogs. Reuse `CoreErrorCodeCatalog` directly when an existing meaning applies: the original
+Core identity is retained. Creating a new code with the same text in an external catalog produces a different
+identity. Renaming or moving a catalog to a different type changes that identity; keep catalog types and
+meanings stable. No registration, scanning, shared provider base, or custom comparison logic is required.
+Keep values stable and in English `UPPER_SNAKE_CASE`; no domain prefix is required. `Create` validates
+nonblank strings, not that convention. Serialization infrastructure is outside the current scope.
+The following catalogs are illustrative consumer code, not official channel, transport, or provider catalogs:
+
+```csharp
+using System;
+using Hm.Messaging;
+using Hm.Messaging.Abstractions;
+
+namespace ProviderDeveloperExamples;
+
+public static class CatalogExample
+{
+    public static void Inspect()
+    {
+        ErrorCode reusedCoreCode = CoreErrorCodeCatalog.ProviderNotFound;
+        var error = new ValidationError(ExampleErrorCodeCatalog.InvalidContent,
+            "Content is invalid.", "Content");
+        Console.WriteLine(error.Code == ExampleErrorCodeCatalog.InvalidContent); // True
+        Console.WriteLine(error.Code.Equals(ExampleErrorCodeCatalog.InvalidContent)); // True
+        Console.WriteLine(error.Code == OtherExampleErrorCodeCatalog.InvalidContent); // False: different catalog
+        Console.WriteLine(error.Code != OtherExampleErrorCodeCatalog.InvalidContent); // True
+        Console.WriteLine(reusedCoreCode.Value); // PROVIDER_NOT_FOUND
+    }
+}
+
+public sealed class ExampleErrorCodeCatalog : ErrorCodeCatalog
+{
+    private ExampleErrorCodeCatalog() { }
+    public static ErrorCode InvalidContent { get; } = new ExampleErrorCodeCatalog().Create("INVALID_CONTENT");
+}
+
+public sealed class OtherExampleErrorCodeCatalog : ErrorCodeCatalog
+{
+    private OtherExampleErrorCodeCatalog() { }
+    public static ErrorCode InvalidContent { get; } = new OtherExampleErrorCodeCatalog().Create("INVALID_CONTENT");
+}
+```
+
+### Construction exceptions and limitations
+
+| API/argument | Exact exception and condition |
+| --- | --- |
+| Protected `ErrorCodeCatalog.Create(value)` | `ArgumentNullException` for null `value`; `ArgumentException` for empty or whitespace-only `value`. |
+| `ValidationError`, `MessageError`, `MessagingException` | `ArgumentNullException` for null `code` or `message`; `ArgumentException` for empty or whitespace-only `message`. |
+| `ValidationResult.Failure(errors)` | `ArgumentNullException` for a null sequence; `ArgumentException` for an empty sequence or any null element. Exceptions from the sequence's enumerator propagate unchanged. |
+
+Required strings are preserved without normalization. Optional element context and optional exceptions do not
+introduce additional restrictions. These contracts perform no provider/network validation, sending, routing,
+registration, scheduling, cancellation handling, logging, or recovery. See [planned routing and isolation](#planned-provider-discovery-routing-and-isolation),
+[tests and coverage](#tests-and-coverage), and [engineering standards](#engineering-standards).
+
+## Provider contracts
+
+Phase 2.2 implements three contracts in `Hm.Messaging`. Core supplies no concrete provider, registration,
+discovery service, router, scheduler, or messaging orchestrator. Defining an interface does not supply a
+network implementation. See [validation and error contracts](#validation-and-error-contracts) for error handling
+and [planned discovery and routing](#planned-provider-discovery-routing-and-isolation) for deferred behavior.
+
+| Public API | Responsibility |
+| --- | --- |
+| `IMessagingProvider` | Non-generic provider boundary with read-only `ProviderId`, `ChannelId`, and `TransportId`; `ValidationResult ValidatePayload(IMessagePayload payload)`; `Task<ProviderSendResult> SendAsync(IMessagePayload payload, CancellationToken cancellationToken = default)`. |
+| `ProviderSendResult.Accepted()` | Returns an immutable result with `IsAccepted == true` and no errors. |
+| `ProviderSendResult.Failed(IEnumerable<MessageError> errors)` | Returns an immutable result with `IsAccepted == false` and a nonempty snapshot in `IReadOnlyList<MessageError> Errors`. Construction is private. |
+| `new ProviderInfo(ProviderId providerId, ChannelId channelId, TransportId transportId)` | Creates metadata exposing only the three supplied identifiers through read-only properties. |
+
+### Provider responsibilities and direct calls
+
+Each implementation declares stable, non-null identities. ProviderId distinguishes configured instances;
+ChannelId identifies the supported payload channel; TransportId identifies a transport within that channel.
+Implementations intended for singleton use must support concurrent validation and send calls and manage
+the thread safety, lifetime, and timeouts of their resources. Reusable immutable payloads must not be mutated.
+The interface supplies no synchronization, DI registration, or concrete implementation.
+
+`ValidatePayload` is synchronous, checks payload type compatibility and provider-specific content requirements,
+performs no network operations, and reports all detected problems through a non-null `ValidationResult`.
+Expected incompatibility is a validation result, not an unexpected exception. Validation success is neither
+an acceptance nor a delivery guarantee. Validate before sending; providers must also preserve essential
+invariants when called directly. Future Core orchestration will validate per selected provider, skip only
+that provider when validation fails, and allow independent operations to continue. That orchestration is absent.
+
+`SendAsync` returns a non-null `ProviderSendResult` through its task. Expected operational failures belong in
+its errors. Unexpected exceptions can propagate; this milestone provides no isolation wrapper. Implementations
+must reject null payloads with `ArgumentNullException` and cooperate with caller cancellation before and during
+external operations, forwarding the token to cancellable APIs. Consumer cancellation remains an unwrapped
+`OperationCanceledException`. Providers own external-operation timeouts. Cancellation cannot undo acceptance;
+an uncertain outcome may cause duplicate sends if the consumer retries. Core performs no automatic retries.
+
+The following consumer example uses an already-owned provider. It implements no provider, discovery, validation
+pipeline, or fanout. The send method requires an already-compatible, previously validated payload:
+
+```csharp
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Hm.Messaging;
+
+namespace ProviderConsumerExamples;
+
+public static class ProviderUse
+{
+    public static ValidationResult InspectPayload(IMessagingProvider provider, IMessagePayload payload)
+    {
+        return provider.ValidatePayload(payload); // Synchronous; no network operation.
+    }
+
+    public static async Task InspectSendAsync(IMessagingProvider provider,
+        IMessagePayload previouslyValidatedPayload, CancellationToken cancellationToken = default)
+    {
+        ProviderSendResult result = await provider.SendAsync(previouslyValidatedPayload,
+            cancellationToken).ConfigureAwait(false);
+        Console.WriteLine(result.IsAccepted); // Acceptance, not final recipient delivery.
+        foreach (MessageError error in result.Errors)
+        {
+            Console.WriteLine($"{error.Code.Value}: {error.Message}");
+        }
+    }
+}
+```
+
+### Acceptance and failure invariants
+
+`IsAccepted` is calculated from the absence of errors. Acceptance contains none; failure requires at least
+one non-null `MessageError`. `Failed` rejects a null sequence with `ArgumentNullException` and an empty sequence
+or any null element with `ArgumentException`, all naming `errors`. It enumerates once; enumeration exceptions
+propagate unchanged. Order, repeated errors, and original error references are preserved. Subsequent input
+collection changes cannot alter the snapshot; collection casts cannot make it writable. Captured exceptions
+retain their original references and inherited mutable state, as described for [MessageError](#returned-errors-captured-exceptions-and-thrown-exceptions).
+
+```csharp
+using System;
+using System.Collections.Generic;
+using Hm.Messaging;
+
+ProviderSendResult accepted = ProviderSendResult.Accepted();
+Console.WriteLine(accepted.IsAccepted); // True; this does not prove delivery.
+var errors = new List<MessageError>
+{
+    new(CoreErrorCodeCatalog.UnexpectedFailure, "The operation was not accepted.")
+};
+ProviderSendResult failed = ProviderSendResult.Failed(errors);
+errors.Clear(); // The result retains its error.
+Console.WriteLine(failed.IsAccepted); // False
+Console.WriteLine(failed.Errors.Count); // 1
+```
+
+### Provider metadata and channel-relative transports
+
+`ProviderInfo` retains its three identifier references. Its constructor rejects any null identifier with
+`ArgumentNullException`, naming `providerId`, `channelId`, or `transportId`. Identifier factories already
+validate their values. Metadata construction neither registers an instance nor checks global uniqueness.
+Descriptors expose no provider objects, implementation types, credentials, or configuration. The
+`IMessaging.GetProviders()` contract is defined, but its runtime implementation remains planned; the following
+array is constructed directly, not discovered from Core:
+
+```csharp
+using System;
+using System.Linq;
+using Hm.Messaging;
+
+var alpha = ChannelId.Create("com.example.channels.alpha");
+var beta = ChannelId.Create("com.example.channels.beta");
+var primary = TransportId.Create("primary");
+ProviderInfo[] descriptors =
+[
+    new(ProviderId.Create(), alpha, primary),
+    new(ProviderId.Create(), alpha, TransportId.Create("primary")),
+    new(ProviderId.Create(), beta, primary)
+];
+ProviderInfo[] sameLogicalTransport = descriptors
+    .Where(info => info.ChannelId == alpha && info.TransportId == primary).ToArray();
+Console.WriteLine(sameLogicalTransport.Length); // 2; the beta descriptor has a different logical transport.
+```
+
+## Messaging outcome statuses
+
+Phase 2.3 defines `MessageStatus`, `MessageResult`, `MessagingStatus`, `MessagingResult`, and `IMessaging`
+in `Hm.Messaging`. Result factories construct immutable data and calculate aggregate status. The interface
+defines the approved service behavior, but Core supplies no messaging implementation or orchestration yet.
+
+| `MessageStatus` | Individual outcome |
+| --- | --- |
+| `Accepted` | The provider accepted the operation; recipient delivery is not guaranteed. |
+| `ValidationFailed` | Provider-specific payload validation failed, preventing that provider's send. |
+| `SendFailed` | The provider reported an expected operational failure during the send attempt. |
+| `NotAttempted` | Routing could not resolve a compatible provider operation; no send was attempted for this outcome. |
+| `UnexpectedFailure` | An unexpected exception affected an isolated operation; planned results retain its controlled exception. |
+
+| `MessagingStatus` | Approved aggregate meaning for a nonempty collection of individual outcomes |
+| --- | --- |
+| `Success` | All individual results are accepted. |
+| `PartialSuccess` | At least one result is accepted and at least one is not. |
+| `Failure` | No individual result is accepted. |
+
+### Recording individual outcomes
+
+`MessageResult` is sealed, with private construction and exactly six read-only properties:
+`Guid RequestId`, `ProviderId? ProviderId`, `ChannelId ChannelId`, `TransportId? TransportId`,
+`MessageStatus Status`, and `IReadOnlyList<MessageError> Errors`.
+
+| Factory | Purpose |
+| --- | --- |
+| `MessageResult.Accepted(MessageRequest request, ProviderInfo provider)` | Records provider acceptance with no errors and all selected provider identifiers. |
+| `MessageResult.ValidationFailed(MessageRequest request, ProviderInfo provider, IEnumerable<MessageError> errors)` | Records supplied validation errors that prevented that provider's send. It runs no validator and performs no conversion. |
+| `MessageResult.SendFailed(MessageRequest request, ProviderInfo provider, IEnumerable<MessageError> errors)` | Records expected operational errors from the selected provider's send attempt. |
+| `MessageResult.UnexpectedFailure(MessageRequest request, ProviderInfo provider, IEnumerable<MessageError> errors)` | Records already-controlled unexpected errors, retaining optional wrapped causes. It does not catch or wrap exceptions. |
+| `MessageResult.NotAttempted(MessageRequest request, IEnumerable<MessageError> errors)` | Records a routing failure using the approved requested metadata below; it performs no provider lookup or selection. |
+
+Factories preserve `request.RequestId`, including when the request is reused across outcomes or calls.
+`ChannelId` always retains the payload channel. For the four provider-operation statuses, provider metadata
+is mandatory, its channel must equal the payload channel, and its ProviderId and TransportId are retained.
+If the request specifies a ProviderId, it must equal the supplied provider's identifier. If it specifies a
+TransportId, it must equal the supplied provider's transport using the existing ordinal, case-sensitive
+value equality. With neither criterion, matching the payload channel is sufficient. Every provider-outcome
+factory enforces these checks and rejects mismatches with `ArgumentException`, naming `provider`.
+These checks compare supplied arguments only; they do not select providers or perform routing.
+Metadata does not prove registration or successful routing; the caller supplies the selected provider context.
+For example, an incompatible provider cannot be recorded as an accepted operation; its routing failure uses
+`NotAttempted` and `CoreErrorCodeCatalog.ChannelMismatch` instead.
+
+Accepted results cannot be constructed with errors. Other statuses require a non-null, nonempty sequence
+without null elements. Factories copy it once into an unmodifiable collection, preserving order, repetitions,
+and each original error reference. Enumerator exceptions propagate unchanged. Input mutations and collection
+casts cannot alter the result. Errors stay associated with this individual outcome, rather than being flattened
+across providers. Captured exception references retain their inherited mutable state.
+
+### Approved routing metadata
+
+`NotAttempted` retains requested criteria rather than inventing selected-provider metadata:
+
+| Core routing error | ProviderId | ChannelId | TransportId |
+| --- | --- | --- | --- |
+| `PROVIDER_NOT_FOUND` | Requested provider, required | Payload channel | null |
+| `CHANNEL_NOT_REGISTERED` | null | Payload channel | Requested transport, if supplied |
+| `CHANNEL_MISMATCH` | Requested provider, required | Payload channel | null |
+| `TRANSPORT_NOT_FOUND` | null | Payload channel | Requested transport, required |
+
+In particular, channel mismatch does not attach an incompatible provider's transport to the payload channel.
+All routing errors must be non-transient and use these Core catalog codes, compared by originating catalog type and value rather
+than text. The request must supply any identifier required by a row. Multiple errors are retained only when
+all permit the same metadata, regardless of their order. The factory checks this construction invariant;
+it does not determine which routing error actually occurred.
+
+```csharp
+using System;
+using Hm.Messaging;
+
+namespace RoutingMetadataExamples;
+
+public static class RecordedRoutingFailure
+{
+    public static MessageResult MissingProvider(IMessagePayload payload, ProviderId requestedProvider)
+    {
+        MessageRequest request = MessageRequest.Create(payload, requestedProvider);
+        MessageResult result = MessageResult.NotAttempted(request,
+            [new MessageError(CoreErrorCodeCatalog.ProviderNotFound, "The requested provider is not registered.")]);
+        Console.WriteLine(result.ProviderId == requestedProvider); // True, without implying registration.
+        Console.WriteLine(result.ChannelId == payload.ChannelId); // True
+        Console.WriteLine(result.TransportId is null); // True
+        return result;
+    }
+}
+```
+
+### Aggregating results and inspecting errors
+
+`MessagingResult.Create(IEnumerable<MessageResult> results)` is the only public construction path. The sealed
+aggregate exposes exactly `IReadOnlyList<MessageResult> Results` and calculated `MessagingStatus Status`.
+It rejects null, empty, or null-element sequences and takes an immutable defensive snapshot. Order, repeated
+results, and repeated request IDs are preserved. Repeated IDs are valid here because one request may produce
+several provider outcomes; the future send boundary instead rejects duplicate request IDs in its input batch.
+Neither this collection nor its aggregate status can change after construction.
+
+All accepted outcomes produce Success; acceptance mixed with any non-accepted outcome produces PartialSuccess;
+no acceptance produces Failure. These are acceptance semantics, never a guarantee of delivery.
+
+The following example constructs data for two provider outcomes with the same original request ID. Its
+illustrative error catalog belongs to consumer code. No validation, sending, or automatic error conversion
+is performed by these factories. Future orchestration will map each ValidationError independently, preserving
+its code, message and affected element with IsTransient false, and group those errors in the affected outcome.
+
+```csharp
+using System;
+using Hm.Messaging;
+using Hm.Messaging.Abstractions;
+
+namespace MessagingOutcomeExamples;
+
+public static class RecordedPartialSuccess
+{
+    public static MessagingResult Create(MessageRequest request, ProviderInfo first, ProviderInfo second)
+    {
+        MessageResult accepted = MessageResult.Accepted(request, first);
+        MessageResult rejected = MessageResult.ValidationFailed(request, second,
+        [
+            new MessageError(ExampleErrorCodeCatalog.InvalidContent, "First element is invalid.", affectedElement: "Items[0]"),
+            new MessageError(ExampleErrorCodeCatalog.InvalidContent, "Second element is invalid.", affectedElement: "Items[1]")
+        ]);
+        MessagingResult aggregate = MessagingResult.Create([accepted, rejected]);
+        Console.WriteLine(aggregate.Status); // PartialSuccess
+        Console.WriteLine(accepted.RequestId == rejected.RequestId); // True
+        foreach (MessageResult result in aggregate.Results)
+        {
+            foreach (MessageError error in result.Errors)
+            {
+                Console.WriteLine($"{result.RequestId}: {error.Code.Value}: {error.Message} ({error.AffectedElement})");
+            }
+        }
+        return aggregate;
+    }
+}
+
+public sealed class ExampleErrorCodeCatalog : ErrorCodeCatalog
+{
+    private ExampleErrorCodeCatalog() { }
+    public static ErrorCode InvalidContent { get; } = new ExampleErrorCodeCatalog().Create("INVALID_CONTENT");
+}
+```
+
+### Messaging interface: defined contract, deferred implementation
+
+`IMessaging` exposes only:
+
+- `Task<MessagingResult> SendAsync(MessageRequest request, CancellationToken cancellationToken = default)`.
+- `Task<MessagingResult> SendAsync(IEnumerable<MessageRequest> requests, CancellationToken cancellationToken = default)`.
+- `IReadOnlyList<ProviderInfo> GetProviders()`.
+
+Both send overloads return aggregates, even for one request. `GetProviders` is synchronous and returns read-only,
+immutable metadata with no implementation instances, types, credentials, or configuration. Consumers filter
+using LINQ; transport queries include the channel. No additional discovery overloads or runtime service are supplied.
+
+The approved future implementation must validate the complete call structure and resolve the batch before
+starting sends. Globally null requests/sequences/elements, empty batches, and duplicate input request IDs cause
+`MessagingException` with `NullRequest`, `EmptyRequests`, or `DuplicateRequestId`, respectively, without sending.
+Critical failures that prevent safe continuation are also thrown. Expected operation failures are returned;
+unexpected provider exceptions are isolated, wrapped with the original InnerException, and retained through
+MessageError.Exception while other operations continue. These policies are documented contracts, not executed here.
+
+Future concurrency is shared across calls within one DI instance: default one active send, configurable from
+one through 32, with Round Robin turns per call. New calls join the end; each free slot serves one eligible
+operation and its call requeues if work remains. Capacity is released individually on actual completion.
+Fairness provides opportunities for progress, not fixed latency or delivery order. There is no distributed
+limit or provider-specific lock supplied by Core. Providers must remain safe for concurrent calls.
+
+### Cancellation scopes and limitations
+
+The following examples require an implementation supplied outside these contracts. They demonstrate consumer
+token ownership; they do not implement the scheduler or cancellation orchestration:
+
+```csharp
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Hm.Messaging;
+
+namespace MessagingCancellationExamples;
+
+public static class CancellationScopes
+{
+    public static Task<MessagingResult> OneCallAsync(IMessaging messaging,
+        MessageRequest request, CancellationToken individualToken)
+    {
+        return messaging.SendAsync(request, individualToken);
+    }
+
+    public static Task<MessagingResult[]> IndependentProvidersAsync(IMessaging messaging,
+        IMessagePayload payload, ProviderId first, ProviderId second,
+        CancellationToken firstToken, CancellationToken secondToken)
+    {
+        return Task.WhenAll(messaging.SendAsync(MessageRequest.Create(payload, first), firstToken),
+            messaging.SendAsync(MessageRequest.Create(payload, second), secondToken));
+    }
+
+    public static Task<MessagingResult[]> SharedAcrossChannelsAsync(IMessaging messaging,
+        MessageRequest firstChannelRequest, MessageRequest secondChannelRequest, CancellationToken sharedToken)
+    {
+        return Task.WhenAll(messaging.SendAsync(firstChannelRequest, sharedToken),
+            messaging.SendAsync(secondChannelRequest, sharedToken));
+    }
+
+    public static async Task<MessagingResult> LinkedAsync(IMessaging messaging,
+        MessageRequest request, CancellationToken globalToken, CancellationToken individualToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(globalToken, individualToken);
+        return await messaging.SendAsync(request, linked.Token).ConfigureAwait(false);
+    }
+
+    public static async Task InspectAsync(IMessaging messaging, MessageRequest request, CancellationToken token)
+    {
+        try
+        {
+            MessagingResult result = await messaging.SendAsync(request, token).ConfigureAwait(false);
+            Console.WriteLine(result.Status);
+        }
+        catch (MessagingException failure)
+        {
+            Console.WriteLine($"{failure.Code.Value}: {failure.Message}");
+        }
+        catch (OperationCanceledException)
+        {
+            Console.WriteLine("The caller cancelled the operation.");
+        }
+    }
+}
+```
+
+An independent token per call allows individual cancellation. Separate provider-addressed calls allow
+per-provider cancellation; separate channel-addressed calls with independent tokens allow per-channel
+cancellation. Sharing one token cancels every associated call, even across channels. Linked sources combine
+global and individual signals. A single batch has one token for all its channels/providers and cannot cancel
+an internal subset selectively. Core never cancels the consumer's token sources.
+
+The future implementation must remove cancelled pending work immediately and signal active providers. It must
+await those active operations' actual termination before propagating an unwrapped `OperationCanceledException`,
+without returning a partial aggregate. Active operations hold their slots until they really finish; other calls
+continue unless they share the token. Providers own cooperative cancellation and external-operation timeouts;
+a noncooperative provider may delay termination. Previously accepted sends are not rolled back. Retrying an
+uncertain acceptance can duplicate sends; no retries, idempotency, or deduplication are supplied by these contracts.
+
+### Result construction exceptions
+
+| API | Exact exception conditions |
+| --- | --- |
+| Provider-outcome factories | `ArgumentNullException` for a null request/provider or, for failures, a null error sequence. `ArgumentException` for a null payload channel, a provider that mismatches the payload channel or requested provider/transport identity (parameter `provider`), empty errors, or null elements. |
+| `MessageResult.NotAttempted` | `ArgumentNullException` for a null request or error sequence. `ArgumentException` for a null payload channel, empty/null-element errors, unsupported routing codes, transient routing errors, missing required requested identifiers, or mutually incompatible metadata. |
+| `MessagingResult.Create` | `ArgumentNullException` for a null sequence; `ArgumentException` for an empty sequence or any null element. |
+
+Enumerator exceptions propagate unchanged. These construction errors are standard argument exceptions, not
+the MessagingException errors of a future send boundary. No factories perform registration, routing,
+payload validation, sending, scheduling, cancellation handling, exception isolation, or automatic recovery.
 
 ## Requirements
 
@@ -554,6 +1189,7 @@ The authoritative standards are maintained in
 - [HM .NET Quality Standard](https://github.com/holmesmojica-dev/hm-engineering/blob/main/docs/standards/dotnet/quality.md).
 - [HM Git & GitHub Repository Governance Standard](https://github.com/holmesmojica-dev/hm-engineering/blob/main/docs/standards/git-github/repository-governance.md).
 - [HM Release & Deployment Standard](https://github.com/holmesmojica-dev/hm-engineering/blob/main/docs/standards/delivery/release-and-deployment.md).
+- [HM AI-Assisted Development Standard](https://github.com/holmesmojica-dev/hm-engineering/blob/main/docs/standards/ai-assisted-development/engineering-workflow.md).
 
 Repository text uses UTF-8 without a BOM and LF line endings. No SDK pinning or repository-wide
 encoding policy is prescribed by the current HM standards; these settings make local builds and
