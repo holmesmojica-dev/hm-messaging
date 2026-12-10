@@ -31,7 +31,7 @@ public sealed class MessageRoutingResultTests
     public void ChannelMismatchNeverCopiesAnIncompatibleProvidersTransportOrChannel()
     {
         MessageRequest request = Request(1);
-        var error = new MessageError(MessagingErrorCode.ChannelMismatch, "The requested provider has an incompatible channel.");
+        var error = new MessageError(CoreErrorCodeCatalog.ChannelMismatch, "The requested provider has an incompatible channel.");
 
         var result = MessageResult.NotAttempted(request, [error]);
 
@@ -75,8 +75,8 @@ public sealed class MessageRoutingResultTests
     public void NonRoutingCoreCodesAndLookalikeExternalCodesAreRejected()
     {
         MessageRequest request = Request(1);
-        ErrorCode[] unsupported = [MessagingErrorCode.NullRequest, MessagingErrorCode.UnexpectedFailure,
-            new TestErrorCode(MessagingErrorCode.ProviderNotFound.Value)];
+        ErrorCode[] unsupported = [CoreErrorCodeCatalog.NullRequest, CoreErrorCodeCatalog.UnexpectedFailure,
+            TestErrorCodeCatalog.Define(CoreErrorCodeCatalog.ProviderNotFound.Value)];
 
         foreach (ErrorCode code in unsupported)
         {
@@ -88,7 +88,7 @@ public sealed class MessageRoutingResultTests
     public void RoutingResultsRequireARequestAndANonemptySequenceWithoutNullElements()
     {
         MessageRequest request = Request(0);
-        var error = new MessageError(MessagingErrorCode.ChannelNotRegistered, "No providers are registered.");
+        var error = new MessageError(CoreErrorCodeCatalog.ChannelNotRegistered, "No providers are registered.");
 
         Assert.Equal("request", Assert.Throws<ArgumentNullException>(() => MessageResult.NotAttempted(null!, [error])).ParamName);
         Assert.Equal("errors", Assert.Throws<ArgumentNullException>(() => MessageResult.NotAttempted(request, null!)).ParamName);
@@ -100,8 +100,8 @@ public sealed class MessageRoutingResultTests
     public void CompatibleRoutingErrorsHaveTheSameMetadataRegardlessOfErrorOrder()
     {
         MessageRequest request = Request(2);
-        var first = new MessageError(MessagingErrorCode.ChannelNotRegistered, "The channel is not registered.");
-        var second = new MessageError(MessagingErrorCode.TransportNotFound, "The requested transport has no providers.");
+        var first = new MessageError(CoreErrorCodeCatalog.ChannelNotRegistered, "The channel is not registered.");
+        var second = new MessageError(CoreErrorCodeCatalog.TransportNotFound, "The requested transport has no providers.");
         var source = new List<MessageError> { first, second, first };
 
         var forward = MessageResult.NotAttempted(request, source);
@@ -122,21 +122,21 @@ public sealed class MessageRoutingResultTests
     public void IncompatibleRoutingErrorsCannotShareOneResultInEitherOrder()
     {
         MessageRequest request = Request(1);
-        var first = new MessageError(MessagingErrorCode.ProviderNotFound, "The requested provider is not registered.");
-        var second = new MessageError(MessagingErrorCode.ChannelNotRegistered, "The channel is not registered.");
+        var first = new MessageError(CoreErrorCodeCatalog.ProviderNotFound, "The requested provider is not registered.");
+        var second = new MessageError(CoreErrorCodeCatalog.ChannelNotRegistered, "The channel is not registered.");
 
         _ = Assert.Throws<ArgumentException>(() => MessageResult.NotAttempted(request, [first, second]));
         _ = Assert.Throws<ArgumentException>(() => MessageResult.NotAttempted(request, [second, first]));
     }
 
-    private static MessagingErrorCode Code(int code)
+    private static ErrorCode Code(int code)
     {
         return code switch
         {
-            0 => MessagingErrorCode.ProviderNotFound,
-            1 => MessagingErrorCode.ChannelNotRegistered,
-            2 => MessagingErrorCode.ChannelMismatch,
-            3 => MessagingErrorCode.TransportNotFound,
+            0 => CoreErrorCodeCatalog.ProviderNotFound,
+            1 => CoreErrorCodeCatalog.ChannelNotRegistered,
+            2 => CoreErrorCodeCatalog.ChannelMismatch,
+            3 => CoreErrorCodeCatalog.TransportNotFound,
             _ => throw new ArgumentOutOfRangeException(nameof(code))
         };
     }

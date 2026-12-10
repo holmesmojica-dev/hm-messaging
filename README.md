@@ -23,7 +23,8 @@ Dependency Graph has been enabled. Required status-check configuration
 still awaits verification of actual names and the providing GitHub App. See the [CI quality guide](docs/ci-quality.md).
 Phase 2.1 implements channel, transport, and provider identifier factories, the payload interface,
 and immutable message requests with three addressing modes and unit tests.
-The current Validation & Error Contracts milestone adds `ErrorCode`, `MessagingErrorCode`, `ValidationError`,
+The Validation & Error Contracts milestone adds sealed `ErrorCode`, static `CoreErrorCodeCatalog`,
+`Hm.Messaging.Abstractions.ErrorCodeCatalog`, `ValidationError`,
 `ValidationResult`, `MessageError`, and `MessagingException`. These are data contracts, not sending behavior.
 Phase 2.2 adds the provider interface, per-provider acceptance results, and immutable provider metadata.
 Phase 2.3 adds individual and aggregate message results, their status enums, and the messaging interface.
@@ -46,6 +47,8 @@ hm-messaging/
 │   └── ci-quality.md
 ├── src/
 │   └── Hm.Messaging/
+│       ├── Abstractions/
+│       │   └── ErrorCodeCatalog.cs
 │       ├── ChannelId.cs
 │       ├── ErrorCode.cs
 │       ├── IMessagePayload.cs
@@ -55,7 +58,7 @@ hm-messaging/
 │       ├── MessageRequest.cs
 │       ├── MessageResult.cs
 │       ├── MessageStatus.cs
-│       ├── MessagingErrorCode.cs
+│       ├── CoreErrorCodeCatalog.cs
 │       ├── MessagingException.cs
 │       ├── MessagingResult.cs
 │       ├── MessagingStatus.cs
@@ -78,12 +81,13 @@ hm-messaging/
 │       ├── Contracts/
 │       │   ├── Errors/
 │       │   │   ├── ErrorCodeTests.cs
-│       │   │   ├── MessagingErrorCodeTests.cs
+│       │   │   ├── ErrorCodeCatalogTests.cs
+│       │   │   ├── CoreErrorCodeCatalogTests.cs
 │       │   │   ├── ValidationErrorTests.cs
 │       │   │   ├── ValidationResultTests.cs
 │       │   │   ├── MessageErrorTests.cs
 │       │   │   ├── MessagingExceptionTests.cs
-│       │   │   └── TestErrorCode.cs
+│       │   │   └── TestErrorCodeCatalog.cs
 │       │   ├── Providers/
 │       │   │   ├── ProviderInfoTests.cs
 │       │   │   └── ProviderSendResultTests.cs
@@ -306,15 +310,17 @@ provider discovery, routing, or isolation implementation is supplied:
 
 ## Validation and error contracts
 
-All six types below live in `Hm.Messaging` and are implemented. They let consumers inspect failures and
+The contracts below are implemented in `Hm.Messaging`, with the external catalog base in
+`Hm.Messaging.Abstractions`. They let consumers inspect failures and
 provider developers describe validation problems without depending on a concrete channel or transport.
 They do not implement sending, routing, error conversion, or recovery orchestration.
 XML documentation is generated alongside the assembly for IntelliSense and NuGet packaging.
 
 | Public API | Purpose and result |
 | --- | --- |
-| `abstract ErrorCode`, protected `ErrorCode(string value)` | Defines a nonblank immutable `Value`, `IEquatable<ErrorCode>`, `Equals(ErrorCode?)`, sealed object equality/hash overrides, `==`, `!=`, and `ToString()`. |
-| `sealed MessagingErrorCode` | Exposes the eight Core codes below through static read-only properties of its own concrete type; construction is private. |
+| `sealed ErrorCode` | Holds a nonblank immutable `Value` and internal catalog identity; implements `IEquatable<ErrorCode>`, typed/object equality, hashing, `==`, `!=`, and `ToString()`. Construction is private; the only factory is internal `Create(string value, Type catalogType)`. |
+| `static CoreErrorCodeCatalog` | Exposes the eight Core codes below as static read-only `ErrorCode` properties. It is independent of the external catalog base and uses its own type as catalog identity. |
+| `abstract Hm.Messaging.Abstractions.ErrorCodeCatalog` | Provides a protected parameterless constructor and protected nonvirtual instance method `ErrorCode Create(string value)`. It captures the concrete catalog type and delegates creation to Core, without exposing state or Core members. |
 | `new ValidationError(ErrorCode code, string message, string? affectedElement = null)` | Creates a read-only validation problem with `Code`, `Message`, and optional `AffectedElement`. |
 | `ValidationResult.Success()` | Returns a valid result with an empty, unmodifiable `IReadOnlyList<ValidationError> Errors`. |
 | `ValidationResult.Failure(IEnumerable<ValidationError> errors)` | Returns an invalid result containing an immutable snapshot of one or more errors. Construction is private and `IsValid` is computed from `Errors.Count == 0`. |
@@ -323,14 +329,18 @@ XML documentation is generated alongside the assembly for IntelliSense and NuGet
 
 ### Inspecting and comparing codes
 
-An error's identity is its **concrete runtime catalog type plus its exact ordinal string value**. Comparisons
-are case-sensitive and do not trim or normalize strings. Independent instances of one catalog with equal
-values compare equal. Identical text from different concrete catalogs does not. Object equality and hashing
-are sealed in Core; derived catalogs do not implement their own comparison logic.
+An error's identity is its **originating catalog type plus its exact ordinal string value**. Comparisons
+are case-sensitive and do not trim or normalize strings. Independently created codes from the same catalog
+type with equal values compare equal. Identical text from different catalog types does not. Every code has
+the same sealed `ErrorCode` runtime type; its originating catalog type is retained internally. Core owns
+all equality and hashing behavior; external catalogs neither inherit `ErrorCode` nor implement comparison logic.
 
 `==`, `!=`, typed `Equals`, and object `Equals` agree. A non-null code differs from null, and two null references
-compare equal with `==`. Calling an instance method on a null reference is still invalid C#. Equal codes have
-equal hashes; unequal codes can collide. Hashes support in-process collections and are not persistent IDs.
+compare equal with `==`. An instance call such as `code.Equals(other)` is valid C# syntax, although nullable
+analysis may warn if `code` could be null. If `code` is null, the direct call throws `NullReferenceException`
+at runtime. Passing null as `other` to a non-null code's `Equals` instead returns false. The equality operators
+handle null operands safely. Equal codes have equal hashes; unequal codes can collide. Hashes support
+in-process collections and are not persistent IDs.
 `Value` and `ToString()` expose the original text, not a localized message or serialized polymorphic identity.
 
 ```csharp
@@ -338,27 +348,27 @@ using System;
 using System.Collections.Generic;
 using Hm.Messaging;
 
-ErrorCode code = MessagingErrorCode.ProviderNotFound;
+ErrorCode code = CoreErrorCodeCatalog.ProviderNotFound;
 Console.WriteLine(code.Value); // PROVIDER_NOT_FOUND
-Console.WriteLine(code == MessagingErrorCode.ProviderNotFound); // True
-Console.WriteLine(code != MessagingErrorCode.ChannelMismatch); // True
-Console.WriteLine(code.Equals(MessagingErrorCode.ProviderNotFound)); // True
+Console.WriteLine(code == CoreErrorCodeCatalog.ProviderNotFound); // True
+Console.WriteLine(code != CoreErrorCodeCatalog.ChannelMismatch); // True
+Console.WriteLine(code.Equals(CoreErrorCodeCatalog.ProviderNotFound)); // True
 ErrorCode? absent = null;
 Console.WriteLine(code == absent); // False
 Console.WriteLine(absent == null); // True
 
 var explanations = new Dictionary<ErrorCode, string>
 {
-    [MessagingErrorCode.ProviderNotFound] = "Review the selected provider instance."
+    [CoreErrorCodeCatalog.ProviderNotFound] = "Review the selected provider instance."
 };
 Console.WriteLine(explanations[code]);
-var distinctCodes = new HashSet<ErrorCode> { code, MessagingErrorCode.ProviderNotFound };
+var distinctCodes = new HashSet<ErrorCode> { code, CoreErrorCodeCatalog.ProviderNotFound };
 Console.WriteLine(distinctCodes.Count); // 1
 ```
 
 The initial catalog defines meanings for future orchestration; declaring a code does not implement that behavior:
 
-| `MessagingErrorCode` property | Exact `Value` | Meaning and planned context |
+| `CoreErrorCodeCatalog` property | Exact `Value` | Meaning and planned context |
 | --- | --- | --- |
 | `ProviderNotFound` | `PROVIDER_NOT_FOUND` | The addressed provider instance is not registered; an unattempted routing result. |
 | `ChannelNotRegistered` | `CHANNEL_NOT_REGISTERED` | The payload channel has no registered providers; an unattempted routing result. |
@@ -387,7 +397,7 @@ ValidationResult valid = ValidationResult.Success();
 Console.WriteLine(valid.IsValid); // True
 var input = new List<ValidationError>
 {
-    new(MessagingErrorCode.ChannelMismatch, "The payload channel is incompatible.", "ChannelId")
+    new(CoreErrorCodeCatalog.ChannelMismatch, "The payload channel is incompatible.", "ChannelId")
 };
 ValidationResult invalid = ValidationResult.Failure(input);
 input.Clear(); // The snapshot in invalid is unaffected.
@@ -420,7 +430,7 @@ using System;
 using Hm.Messaging;
 
 var original = new InvalidOperationException("An operation failed unexpectedly.");
-var captured = new MessagingException(MessagingErrorCode.UnexpectedFailure,
+var captured = new MessagingException(CoreErrorCodeCatalog.UnexpectedFailure,
     "The operation could not complete.", original);
 var error = new MessageError(captured.Code, captured.Message, exception: captured);
 Console.WriteLine(error.Exception?.Code.Value); // UNEXPECTED_FAILURE
@@ -430,11 +440,11 @@ Console.WriteLine(error.IsTransient); // False
 // Demonstrate the exception contract directly; no sending API is implemented yet.
 try
 {
-    throw new MessagingException(MessagingErrorCode.NullRequest, "A request is required.");
+    throw new MessagingException(CoreErrorCodeCatalog.NullRequest, "A request is required.");
 }
 catch (MessagingException failure)
 {
-    if (failure.Code == MessagingErrorCode.NullRequest)
+    if (failure.Code == CoreErrorCodeCatalog.NullRequest)
     {
         Console.WriteLine(failure.Message);
     }
@@ -450,16 +460,25 @@ Construction/configuration failures retain appropriate standard .NET exceptions 
 
 ### Extending error codes as a provider developer
 
-Define a sealed catalog with a private constructor and static read-only properties returning its own concrete
-type. Reuse `MessagingErrorCode` when its existing meaning applies; define independent codes for distinct
-provider-owned problems. No registration, Core modification, shared base provider, or custom comparison logic
-is required. Keep values and meanings stable, in English `UPPER_SNAKE_CASE`, without namespace prefixes.
-The constructor validates nonblank strings, not that naming convention. Polymorphic serialization is outside
-the current scope. The following catalogs are illustrative consumer code, not official provider implementations:
+In a consumer or provider assembly, derive a sealed catalog from `Hm.Messaging.Abstractions.ErrorCodeCatalog`
+with a private constructor and static read-only properties of type `ErrorCode`. Initialize independent codes
+through the inherited protected instance `Create(string value)` method. It captures `GetType()` and delegates
+to Core's internal factory. Consumers cannot construct or inherit `ErrorCode`, call its internal factory,
+or supply another catalog's identity. The base exposes no state and no Core code members.
+
+Use `{ComponentName}ErrorCodeCatalog` for official components; this naming convention is recommended for
+third-party catalogs. Reuse `CoreErrorCodeCatalog` directly when an existing meaning applies: the original
+Core identity is retained. Creating a new code with the same text in an external catalog produces a different
+identity. Renaming or moving a catalog to a different type changes that identity; keep catalog types and
+meanings stable. No registration, scanning, shared provider base, or custom comparison logic is required.
+Keep values stable and in English `UPPER_SNAKE_CASE`; no domain prefix is required. `Create` validates
+nonblank strings, not that convention. Serialization infrastructure is outside the current scope.
+The following catalogs are illustrative consumer code, not official channel, transport, or provider catalogs:
 
 ```csharp
 using System;
 using Hm.Messaging;
+using Hm.Messaging.Abstractions;
 
 namespace ProviderDeveloperExamples;
 
@@ -467,27 +486,27 @@ public static class CatalogExample
 {
     public static void Inspect()
     {
-        ErrorCode reusedCoreCode = MessagingErrorCode.ProviderNotFound;
-        var error = new ValidationError(ExampleErrorCode.InvalidContent,
+        ErrorCode reusedCoreCode = CoreErrorCodeCatalog.ProviderNotFound;
+        var error = new ValidationError(ExampleErrorCodeCatalog.InvalidContent,
             "Content is invalid.", "Content");
-        Console.WriteLine(error.Code == ExampleErrorCode.InvalidContent); // True
-        Console.WriteLine(error.Code.Equals(ExampleErrorCode.InvalidContent)); // True
-        Console.WriteLine(error.Code == OtherExampleErrorCode.InvalidContent); // False: different catalog
-        Console.WriteLine(error.Code != OtherExampleErrorCode.InvalidContent); // True
+        Console.WriteLine(error.Code == ExampleErrorCodeCatalog.InvalidContent); // True
+        Console.WriteLine(error.Code.Equals(ExampleErrorCodeCatalog.InvalidContent)); // True
+        Console.WriteLine(error.Code == OtherExampleErrorCodeCatalog.InvalidContent); // False: different catalog
+        Console.WriteLine(error.Code != OtherExampleErrorCodeCatalog.InvalidContent); // True
         Console.WriteLine(reusedCoreCode.Value); // PROVIDER_NOT_FOUND
     }
 }
 
-public sealed class ExampleErrorCode : ErrorCode
+public sealed class ExampleErrorCodeCatalog : ErrorCodeCatalog
 {
-    private ExampleErrorCode(string value) : base(value) { }
-    public static ExampleErrorCode InvalidContent { get; } = new("INVALID_CONTENT");
+    private ExampleErrorCodeCatalog() { }
+    public static ErrorCode InvalidContent { get; } = new ExampleErrorCodeCatalog().Create("INVALID_CONTENT");
 }
 
-public sealed class OtherExampleErrorCode : ErrorCode
+public sealed class OtherExampleErrorCodeCatalog : ErrorCodeCatalog
 {
-    private OtherExampleErrorCode(string value) : base(value) { }
-    public static OtherExampleErrorCode InvalidContent { get; } = new("INVALID_CONTENT");
+    private OtherExampleErrorCodeCatalog() { }
+    public static ErrorCode InvalidContent { get; } = new OtherExampleErrorCodeCatalog().Create("INVALID_CONTENT");
 }
 ```
 
@@ -495,12 +514,12 @@ public sealed class OtherExampleErrorCode : ErrorCode
 
 | API/argument | Exact exception and condition |
 | --- | --- |
-| `ErrorCode(value)` in a derived constructor | `ArgumentNullException` for null `value`; `ArgumentException` for empty or whitespace-only `value`. |
+| Protected `ErrorCodeCatalog.Create(value)` | `ArgumentNullException` for null `value`; `ArgumentException` for empty or whitespace-only `value`. |
 | `ValidationError`, `MessageError`, `MessagingException` | `ArgumentNullException` for null `code` or `message`; `ArgumentException` for empty or whitespace-only `message`. |
 | `ValidationResult.Failure(errors)` | `ArgumentNullException` for a null sequence; `ArgumentException` for an empty sequence or any null element. Exceptions from the sequence's enumerator propagate unchanged. |
 
 Required strings are preserved without normalization. Optional element context and optional exceptions do not
-introduce additional restrictions. The six contracts perform no provider/network validation, sending, routing,
+introduce additional restrictions. These contracts perform no provider/network validation, sending, routing,
 registration, scheduling, cancellation handling, logging, or recovery. See [planned routing and isolation](#planned-provider-discovery-routing-and-isolation),
 [tests and coverage](#tests-and-coverage), and [engineering standards](#engineering-standards).
 
@@ -590,7 +609,7 @@ ProviderSendResult accepted = ProviderSendResult.Accepted();
 Console.WriteLine(accepted.IsAccepted); // True; this does not prove delivery.
 var errors = new List<MessageError>
 {
-    new(MessagingErrorCode.UnexpectedFailure, "The operation was not accepted.")
+    new(CoreErrorCodeCatalog.UnexpectedFailure, "The operation was not accepted.")
 };
 ProviderSendResult failed = ProviderSendResult.Failed(errors);
 errors.Clear(); // The result retains its error.
@@ -670,7 +689,7 @@ factory enforces these checks and rejects mismatches with `ArgumentException`, n
 These checks compare supplied arguments only; they do not select providers or perform routing.
 Metadata does not prove registration or successful routing; the caller supplies the selected provider context.
 For example, an incompatible provider cannot be recorded as an accepted operation; its routing failure uses
-`NotAttempted` and `MessagingErrorCode.ChannelMismatch` instead.
+`NotAttempted` and `CoreErrorCodeCatalog.ChannelMismatch` instead.
 
 Accepted results cannot be constructed with errors. Other statuses require a non-null, nonempty sequence
 without null elements. Factories copy it once into an unmodifiable collection, preserving order, repetitions,
@@ -690,7 +709,7 @@ across providers. Captured exception references retain their inherited mutable s
 | `TRANSPORT_NOT_FOUND` | null | Payload channel | Requested transport, required |
 
 In particular, channel mismatch does not attach an incompatible provider's transport to the payload channel.
-All routing errors must be non-transient and use these Core catalog codes, compared by type and value rather
+All routing errors must be non-transient and use these Core catalog codes, compared by originating catalog type and value rather
 than text. The request must supply any identifier required by a row. Multiple errors are retained only when
 all permit the same metadata, regardless of their order. The factory checks this construction invariant;
 it does not determine which routing error actually occurred.
@@ -707,7 +726,7 @@ public static class RecordedRoutingFailure
     {
         MessageRequest request = MessageRequest.Create(payload, requestedProvider);
         MessageResult result = MessageResult.NotAttempted(request,
-            [new MessageError(MessagingErrorCode.ProviderNotFound, "The requested provider is not registered.")]);
+            [new MessageError(CoreErrorCodeCatalog.ProviderNotFound, "The requested provider is not registered.")]);
         Console.WriteLine(result.ProviderId == requestedProvider); // True, without implying registration.
         Console.WriteLine(result.ChannelId == payload.ChannelId); // True
         Console.WriteLine(result.TransportId is null); // True
@@ -736,6 +755,7 @@ its code, message and affected element with IsTransient false, and group those e
 ```csharp
 using System;
 using Hm.Messaging;
+using Hm.Messaging.Abstractions;
 
 namespace MessagingOutcomeExamples;
 
@@ -746,8 +766,8 @@ public static class RecordedPartialSuccess
         MessageResult accepted = MessageResult.Accepted(request, first);
         MessageResult rejected = MessageResult.ValidationFailed(request, second,
         [
-            new MessageError(ExampleErrorCode.InvalidContent, "First element is invalid.", affectedElement: "Items[0]"),
-            new MessageError(ExampleErrorCode.InvalidContent, "Second element is invalid.", affectedElement: "Items[1]")
+            new MessageError(ExampleErrorCodeCatalog.InvalidContent, "First element is invalid.", affectedElement: "Items[0]"),
+            new MessageError(ExampleErrorCodeCatalog.InvalidContent, "Second element is invalid.", affectedElement: "Items[1]")
         ]);
         MessagingResult aggregate = MessagingResult.Create([accepted, rejected]);
         Console.WriteLine(aggregate.Status); // PartialSuccess
@@ -763,10 +783,10 @@ public static class RecordedPartialSuccess
     }
 }
 
-public sealed class ExampleErrorCode : ErrorCode
+public sealed class ExampleErrorCodeCatalog : ErrorCodeCatalog
 {
-    private ExampleErrorCode(string value) : base(value) { }
-    public static ExampleErrorCode InvalidContent { get; } = new("INVALID_CONTENT");
+    private ExampleErrorCodeCatalog() { }
+    public static ErrorCode InvalidContent { get; } = new ExampleErrorCodeCatalog().Create("INVALID_CONTENT");
 }
 ```
 

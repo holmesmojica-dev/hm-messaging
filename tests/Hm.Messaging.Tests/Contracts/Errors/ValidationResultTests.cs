@@ -21,7 +21,7 @@ public sealed class ValidationResultTests
     public void FailurePreservesAllErrorsInOrderIncludingRepeatedReferences()
     {
         ValidationError first = CreateError();
-        var second = new ValidationError(new TestErrorCode("OTHER_PROBLEM"), "Another problem.", "Content");
+        var second = new ValidationError(TestErrorCodeCatalog.Define("OTHER_PROBLEM"), "Another problem.", "Content");
 
         var result = ValidationResult.Failure([first, second, first]);
 
@@ -77,7 +77,7 @@ public sealed class ValidationResultTests
         ValidationError[] source = [original];
         var result = ValidationResult.Failure(source);
 
-        source[0] = new ValidationError(MessagingErrorCode.NullRequest, "Replacement error.");
+        source[0] = new ValidationError(CoreErrorCodeCatalog.NullRequest, "Replacement error.");
 
         Assert.Same(original, Assert.Single(result.Errors));
         Assert.False(result.IsValid);
@@ -91,7 +91,7 @@ public sealed class ValidationResultTests
         var result = ValidationResult.Failure(source);
 
         source.Clear();
-        source.Add(new ValidationError(MessagingErrorCode.NullRequest, "Replacement error."));
+        source.Add(new ValidationError(CoreErrorCodeCatalog.NullRequest, "Replacement error."));
 
         Assert.Same(original, Assert.Single(result.Errors));
         Assert.False(result.IsValid);
@@ -145,6 +145,6 @@ public sealed class ValidationResultTests
 
     private static ValidationError CreateError()
     {
-        return new ValidationError(MessagingErrorCode.ChannelMismatch, "The payload channel is incompatible.");
+        return new ValidationError(CoreErrorCodeCatalog.ChannelMismatch, "The payload channel is incompatible.");
     }
 }

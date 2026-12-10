@@ -9,7 +9,7 @@ namespace Hm.Messaging;
 /// <example>
 /// <code>
 /// using Hm.Messaging;
-/// var error = new ValidationError(MessagingErrorCode.ChannelMismatch,
+/// var error = new ValidationError(CoreErrorCodeCatalog.ChannelMismatch,
 ///     "The payload channel is incompatible.", "ChannelId");
 /// string message = error.Message;
 /// </code>

@@ -9,7 +9,7 @@ Follow the applicable standards in the read-only [HM Engineering repository](../
 - [Repository governance](../../hm-engineering/docs/standards/git-github/repository-governance.md).
 - [Release and deployment](../../hm-engineering/docs/standards/delivery/release-and-deployment.md).
 
-The local [Master Document v0.7](../Documents/Master%20Document/HM_Messaging_Documento_Maestro.docx)
+The local [Master Document](../Documents/Master%20Document/HM_Messaging_Documento_Maestro.docx)
 defines approved product architecture. The human's implementation prompt defines the authorized milestone;
 architectural reference material does not authorize implementation by itself. Escalate material conflicts or
 missing architectural decisions before implementing the affected work. Human review and approval remain required.

@@ -183,7 +183,7 @@ public sealed class MessageResultTests
     {
         (MessageRequest request, ProviderInfo provider) = ResultSamples.Context();
         MessageError first = ResultSamples.Error();
-        var second = new MessageError(MessagingErrorCode.UnexpectedFailure, "Another problem.", true, "Content");
+        var second = new MessageError(CoreErrorCodeCatalog.UnexpectedFailure, "Another problem.", true, "Content");
         var source = new List<MessageError> { first, second, first };
 
         var result = MessageResult.UnexpectedFailure(request, provider, source);

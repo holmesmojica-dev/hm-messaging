@@ -128,9 +128,9 @@ public sealed class MessageResult
     /// <exception cref="ArgumentException">The payload channel is null; errors are empty, contain null, are transient,
     /// use unsupported codes, or require identifiers unavailable in the request or incompatible with each other.</exception>
     /// <remarks>
-    /// <para><see cref="MessagingErrorCode.ProviderNotFound" /> and <see cref="MessagingErrorCode.ChannelMismatch" />
-    /// require the requested provider ID and retain no transport. <see cref="MessagingErrorCode.ChannelNotRegistered" />
-    /// retains no provider and the requested transport if supplied. <see cref="MessagingErrorCode.TransportNotFound" />
+    /// <para><see cref="CoreErrorCodeCatalog.ProviderNotFound" /> and <see cref="CoreErrorCodeCatalog.ChannelMismatch" />
+    /// require the requested provider ID and retain no transport. <see cref="CoreErrorCodeCatalog.ChannelNotRegistered" />
+    /// retains no provider and the requested transport if supplied. <see cref="CoreErrorCodeCatalog.TransportNotFound" />
     /// retains no provider and requires the requested transport.</para>
     /// <para>Every retained channel is the payload channel, never an incompatible provider's channel.
     /// All error codes must permit the same metadata. Codes are compared by catalog and value, not text alone.
@@ -141,9 +141,9 @@ public sealed class MessageResult
         ChannelId channel = PayloadChannel(request);
         MessageError[] snapshot = CopyErrors(errors);
         ErrorCode firstCode = snapshot[0].Code;
-        ProviderId? providerId = firstCode == MessagingErrorCode.ProviderNotFound || firstCode == MessagingErrorCode.ChannelMismatch
+        ProviderId? providerId = firstCode == CoreErrorCodeCatalog.ProviderNotFound || firstCode == CoreErrorCodeCatalog.ChannelMismatch
             ? request.ProviderId : null;
-        TransportId? transportId = firstCode == MessagingErrorCode.ChannelNotRegistered || firstCode == MessagingErrorCode.TransportNotFound
+        TransportId? transportId = firstCode == CoreErrorCodeCatalog.ChannelNotRegistered || firstCode == CoreErrorCodeCatalog.TransportNotFound
             ? request.TransportId : null;
         foreach (MessageError error in snapshot)
         {
@@ -160,11 +160,11 @@ public sealed class MessageResult
     {
         return code switch
         {
-            var value when value == MessagingErrorCode.ProviderNotFound || value == MessagingErrorCode.ChannelMismatch =>
+            var value when value == CoreErrorCodeCatalog.ProviderNotFound || value == CoreErrorCodeCatalog.ChannelMismatch =>
                 providerId is not null && transportId is null,
-            var value when value == MessagingErrorCode.ChannelNotRegistered =>
+            var value when value == CoreErrorCodeCatalog.ChannelNotRegistered =>
                 providerId is null && transportId == requestedTransport,
-            var value when value == MessagingErrorCode.TransportNotFound =>
+            var value when value == CoreErrorCodeCatalog.TransportNotFound =>
                 providerId is null && transportId is not null && transportId == requestedTransport,
             _ => false
         };

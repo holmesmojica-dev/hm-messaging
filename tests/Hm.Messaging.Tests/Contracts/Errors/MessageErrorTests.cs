@@ -7,9 +7,9 @@ public sealed class MessageErrorTests
     [Fact]
     public void DefaultsPreserveRequiredValuesWithoutOptionalMetadata()
     {
-        var error = new MessageError(MessagingErrorCode.ProviderNotFound, " Provider is unavailable. ");
+        var error = new MessageError(CoreErrorCodeCatalog.ProviderNotFound, " Provider is unavailable. ");
 
-        Assert.Same(MessagingErrorCode.ProviderNotFound, error.Code);
+        Assert.Same(CoreErrorCodeCatalog.ProviderNotFound, error.Code);
         Assert.Equal(" Provider is unavailable. ", error.Message);
         Assert.False(error.IsTransient);
         Assert.Null(error.AffectedElement);
@@ -23,7 +23,7 @@ public sealed class MessageErrorTests
     [InlineData(true, "Content")]
     public void TransientIndicationAndElementContextHaveNoCrossPropertyRestrictions(bool isTransient, string? affectedElement)
     {
-        var error = new MessageError(MessagingErrorCode.UnexpectedFailure, "Operation failed.", isTransient, affectedElement);
+        var error = new MessageError(CoreErrorCodeCatalog.UnexpectedFailure, "Operation failed.", isTransient, affectedElement);
 
         Assert.Equal(isTransient, error.IsTransient);
         Assert.Equal(affectedElement, error.AffectedElement);
@@ -33,9 +33,9 @@ public sealed class MessageErrorTests
     [Fact]
     public void ExternalCodeAndControlledExceptionArePreservedIndependently()
     {
-        var code = new TestErrorCode("INVALID_CONTENT");
+        ErrorCode code = TestErrorCodeCatalog.Define("INVALID_CONTENT");
         var original = new InvalidOperationException("Underlying operation failed.");
-        var captured = new MessagingException(MessagingErrorCode.UnexpectedFailure, "Controlled failure.", original);
+        var captured = new MessagingException(CoreErrorCodeCatalog.UnexpectedFailure, "Controlled failure.", original);
 
         var error = new MessageError(code, "Content could not be processed.", true, "Content", captured);
 
@@ -58,7 +58,7 @@ public sealed class MessageErrorTests
     [Fact]
     public void ConstructionRejectsNullMessage()
     {
-        ArgumentNullException exception = Assert.Throws<ArgumentNullException>(() => new MessageError(MessagingErrorCode.UnexpectedFailure, null!));
+        ArgumentNullException exception = Assert.Throws<ArgumentNullException>(() => new MessageError(CoreErrorCodeCatalog.UnexpectedFailure, null!));
 
         Assert.Equal("message", exception.ParamName);
     }
@@ -69,7 +69,7 @@ public sealed class MessageErrorTests
     [InlineData("\t\r\n")]
     public void ConstructionRejectsBlankMessage(string message)
     {
-        ArgumentException exception = Assert.Throws<ArgumentException>(() => new MessageError(MessagingErrorCode.UnexpectedFailure, message));
+        ArgumentException exception = Assert.Throws<ArgumentException>(() => new MessageError(CoreErrorCodeCatalog.UnexpectedFailure, message));
 
         Assert.Equal("message", exception.ParamName);
     }

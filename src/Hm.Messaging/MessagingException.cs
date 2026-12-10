@@ -15,7 +15,7 @@ namespace Hm.Messaging;
 /// using System;
 /// using Hm.Messaging;
 /// var original = new InvalidOperationException("An operation failed.");
-/// var failure = new MessagingException(MessagingErrorCode.UnexpectedFailure,
+/// var failure = new MessagingException(CoreErrorCodeCatalog.UnexpectedFailure,
 ///     "The operation could not continue safely.", original);
 /// bool sameCause = ReferenceEquals(failure.InnerException, original); // true
 /// </code>

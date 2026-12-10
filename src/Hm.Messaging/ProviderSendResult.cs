@@ -12,7 +12,7 @@ namespace Hm.Messaging;
 ///
 /// ProviderSendResult accepted = ProviderSendResult.Accepted();
 /// ProviderSendResult failed = ProviderSendResult.Failed([
-///     new MessageError(MessagingErrorCode.UnexpectedFailure, "The operation was not accepted.")]);
+///     new MessageError(CoreErrorCodeCatalog.UnexpectedFailure, "The operation was not accepted.")]);
 /// bool wasAccepted = accepted.IsAccepted; // true, not a delivery guarantee
 /// bool hasErrors = !failed.IsAccepted; // true
 /// </code>

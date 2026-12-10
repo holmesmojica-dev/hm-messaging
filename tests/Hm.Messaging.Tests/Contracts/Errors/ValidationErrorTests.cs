@@ -7,9 +7,9 @@ public sealed class ValidationErrorTests
     [Fact]
     public void ConstructionPreservesCoreCodeAndMessageWithNoAffectedElement()
     {
-        var error = new ValidationError(MessagingErrorCode.ChannelMismatch, " The payload channel is incompatible. ");
+        var error = new ValidationError(CoreErrorCodeCatalog.ChannelMismatch, " The payload channel is incompatible. ");
 
-        Assert.Same(MessagingErrorCode.ChannelMismatch, error.Code);
+        Assert.Same(CoreErrorCodeCatalog.ChannelMismatch, error.Code);
         Assert.Equal(" The payload channel is incompatible. ", error.Message);
         Assert.Null(error.AffectedElement);
     }
@@ -21,7 +21,7 @@ public sealed class ValidationErrorTests
     [InlineData("Items[0].Content")]
     public void ExternalCodesAndOptionalElementContextArePreserved(string? affectedElement)
     {
-        var code = new TestErrorCode("INVALID_CONTENT");
+        ErrorCode code = TestErrorCodeCatalog.Define("INVALID_CONTENT");
         var error = new ValidationError(code, "Content is invalid.", affectedElement);
 
         Assert.Same(code, error.Code);
@@ -39,7 +39,7 @@ public sealed class ValidationErrorTests
     [Fact]
     public void ConstructionRejectsNullMessage()
     {
-        ArgumentNullException exception = Assert.Throws<ArgumentNullException>(() => new ValidationError(MessagingErrorCode.ChannelMismatch, null!));
+        ArgumentNullException exception = Assert.Throws<ArgumentNullException>(() => new ValidationError(CoreErrorCodeCatalog.ChannelMismatch, null!));
 
         Assert.Equal("message", exception.ParamName);
     }
@@ -50,7 +50,7 @@ public sealed class ValidationErrorTests
     [InlineData("\t\r\n")]
     public void ConstructionRejectsBlankMessage(string message)
     {
-        ArgumentException exception = Assert.Throws<ArgumentException>(() => new ValidationError(MessagingErrorCode.ChannelMismatch, message));
+        ArgumentException exception = Assert.Throws<ArgumentException>(() => new ValidationError(CoreErrorCodeCatalog.ChannelMismatch, message));
 
         Assert.Equal("message", exception.ParamName);
     }

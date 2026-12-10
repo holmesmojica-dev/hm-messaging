@@ -7,9 +7,9 @@ public sealed class MessagingExceptionTests
     [Fact]
     public void ConstructionPreservesCoreCodeAndMessageWithoutAnInnerException()
     {
-        var exception = new MessagingException(MessagingErrorCode.NullRequest, " A request is required. ");
+        var exception = new MessagingException(CoreErrorCodeCatalog.NullRequest, " A request is required. ");
 
-        Assert.Same(MessagingErrorCode.NullRequest, exception.Code);
+        Assert.Same(CoreErrorCodeCatalog.NullRequest, exception.Code);
         Assert.Equal(" A request is required. ", exception.Message);
         Assert.Null(exception.InnerException);
     }
@@ -19,7 +19,7 @@ public sealed class MessagingExceptionTests
     [InlineData(true)]
     public void ExternalCodeAndOptionalOriginalCauseArePreserved(bool hasInnerException)
     {
-        var code = new TestErrorCode("EXTERNAL_FAILURE");
+        ErrorCode code = TestErrorCodeCatalog.Define("EXTERNAL_FAILURE");
         Exception? original = hasInnerException ? new InvalidOperationException("Underlying failure.") : null;
 
         var exception = new MessagingException(code, "A controlled failure occurred.", original);
@@ -40,7 +40,7 @@ public sealed class MessagingExceptionTests
     [Fact]
     public void ConstructionRejectsNullMessage()
     {
-        ArgumentNullException exception = Assert.Throws<ArgumentNullException>(() => new MessagingException(MessagingErrorCode.UnexpectedFailure, null!));
+        ArgumentNullException exception = Assert.Throws<ArgumentNullException>(() => new MessagingException(CoreErrorCodeCatalog.UnexpectedFailure, null!));
 
         Assert.Equal("message", exception.ParamName);
     }
@@ -51,7 +51,7 @@ public sealed class MessagingExceptionTests
     [InlineData("\t\r\n")]
     public void ConstructionRejectsBlankMessage(string message)
     {
-        ArgumentException exception = Assert.Throws<ArgumentException>(() => new MessagingException(MessagingErrorCode.UnexpectedFailure, message));
+        ArgumentException exception = Assert.Throws<ArgumentException>(() => new MessagingException(CoreErrorCodeCatalog.UnexpectedFailure, message));
 
         Assert.Equal("message", exception.ParamName);
     }

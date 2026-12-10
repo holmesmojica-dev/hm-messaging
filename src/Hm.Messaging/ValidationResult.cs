@@ -13,7 +13,7 @@ namespace Hm.Messaging;
 /// using Hm.Messaging;
 /// ValidationResult valid = ValidationResult.Success();
 /// ValidationResult invalid = ValidationResult.Failure([
-///     new ValidationError(MessagingErrorCode.ChannelMismatch, "The payload channel is incompatible.")]);
+///     new ValidationError(CoreErrorCodeCatalog.ChannelMismatch, "The payload channel is incompatible.")]);
 /// bool hasProblems = !invalid.IsValid;
 /// foreach (ValidationError error in invalid.Errors)
 /// {
@@ -61,14 +61,9 @@ public sealed class ValidationResult
             throw new ArgumentException("A failed validation result must contain at least one error.", nameof(errors));
         }
 
-        foreach (ValidationError error in snapshot)
-        {
-            if (error is null)
-            {
-                throw new ArgumentException("Validation errors cannot contain null elements.", nameof(errors));
-            }
-        }
-
-        return new ValidationResult(snapshot);
+        bool containsNull = Array.Exists(snapshot, static error => error is null);
+        return containsNull
+            ? throw new ArgumentException("Validation errors cannot contain null elements.", nameof(errors))
+            : new ValidationResult(snapshot);
     }
 }

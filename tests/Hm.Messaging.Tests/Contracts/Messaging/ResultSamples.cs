@@ -26,14 +26,14 @@ internal static class ResultSamples
     {
         (MessageRequest request, ProviderInfo provider) = Context();
         return status == MessageStatus.NotAttempted
-            ? MessageResult.NotAttempted(request, [new MessageError(MessagingErrorCode.ChannelNotRegistered, "The channel has no providers.")])
+            ? MessageResult.NotAttempted(request, [new MessageError(CoreErrorCodeCatalog.ChannelNotRegistered, "The channel has no providers.")])
             : ForProvider(status, request, provider, [Error()]);
     }
 
     internal static MessageError Error()
     {
         var cause = new InvalidOperationException("Controlled cause.");
-        var captured = new MessagingException(MessagingErrorCode.UnexpectedFailure, "Controlled failure.", cause);
+        var captured = new MessagingException(CoreErrorCodeCatalog.UnexpectedFailure, "Controlled failure.", cause);
         return new MessageError(captured.Code, captured.Message, exception: captured);
     }
 

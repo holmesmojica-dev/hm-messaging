@@ -78,7 +78,7 @@ public sealed class MessagingResultTests
         var otherProvider = new ProviderInfo(ProviderId.Create(), provider.ChannelId, TransportId.Create("secondary"));
         var accepted = MessageResult.Accepted(request, provider);
         MessageError first = ResultSamples.Error();
-        var second = new MessageError(MessagingErrorCode.UnexpectedFailure, "Another validation problem.");
+        var second = new MessageError(CoreErrorCodeCatalog.UnexpectedFailure, "Another validation problem.");
         var rejected = MessageResult.ValidationFailed(request, otherProvider, [first, second]);
 
         var aggregate = MessagingResult.Create([accepted, rejected]);

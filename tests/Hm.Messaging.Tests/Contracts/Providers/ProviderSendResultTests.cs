@@ -22,7 +22,7 @@ public sealed class ProviderSendResultTests
     {
         MessageError first = CreateError();
         var cause = new InvalidOperationException("Controlled original cause.");
-        var captured = new MessagingException(MessagingErrorCode.UnexpectedFailure, "Controlled failure.", cause);
+        var captured = new MessagingException(CoreErrorCodeCatalog.UnexpectedFailure, "Controlled failure.", cause);
         var second = new MessageError(captured.Code, captured.Message, exception: captured);
 
         var result = ProviderSendResult.Failed([first, second, first]);
@@ -81,7 +81,7 @@ public sealed class ProviderSendResultTests
         MessageError[] source = [original];
         var result = ProviderSendResult.Failed(source);
 
-        source[0] = new MessageError(MessagingErrorCode.UnexpectedFailure, "Replacement error.");
+        source[0] = new MessageError(CoreErrorCodeCatalog.UnexpectedFailure, "Replacement error.");
 
         Assert.Same(original, Assert.Single(result.Errors));
         Assert.False(result.IsAccepted);
@@ -148,6 +148,6 @@ public sealed class ProviderSendResultTests
 
     private static MessageError CreateError()
     {
-        return new MessageError(MessagingErrorCode.UnexpectedFailure, "The operation was not accepted.");
+        return new MessageError(CoreErrorCodeCatalog.UnexpectedFailure, "The operation was not accepted.");
     }
 }

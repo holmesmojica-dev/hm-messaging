@@ -14,7 +14,7 @@ namespace Hm.Messaging;
 /// using System;
 /// using Hm.Messaging;
 /// var original = new InvalidOperationException("An unexpected operation failed.");
-/// var captured = new MessagingException(MessagingErrorCode.UnexpectedFailure,
+/// var captured = new MessagingException(CoreErrorCodeCatalog.UnexpectedFailure,
 ///     "The operation could not complete.", original);
 /// var error = new MessageError(captured.Code, captured.Message, exception: captured);
 /// Exception? cause = error.Exception?.InnerException;
