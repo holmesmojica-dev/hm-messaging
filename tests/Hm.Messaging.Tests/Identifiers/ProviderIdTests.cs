@@ -5,6 +5,31 @@ namespace Hm.Messaging.Tests.Identifiers;
 public sealed class ProviderIdTests
 {
     [Fact]
+    public void ExplicitIdentityPreservesItsGuidAndComparesByValueAcrossInstances()
+    {
+        var value = Guid.Parse("d3be75e7-2c61-4269-909a-bff55452f2f0");
+        var first = ProviderId.Create(value);
+        var second = ProviderId.Create(value);
+
+        Assert.NotSame(first, second);
+        Assert.Equal(value, first.Value);
+        Assert.True(first.Equals(second));
+        Assert.True(first.Equals((object)second));
+        Assert.True(first == second);
+        Assert.False(first != second);
+        Assert.Equal(first.GetHashCode(), second.GetHashCode());
+        _ = Assert.Single(new HashSet<ProviderId> { first, second });
+    }
+
+    [Fact]
+    public void ExplicitIdentityRejectsAnEmptyGuid()
+    {
+        ArgumentException exception = Assert.Throws<ArgumentException>(() => ProviderId.Create(Guid.Empty));
+
+        Assert.Equal("value", exception.ParamName);
+    }
+
+    [Fact]
     public void FactoryGeneratesNonemptyGuid()
     {
         var identifier = ProviderId.Create();
