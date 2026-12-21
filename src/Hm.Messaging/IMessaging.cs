@@ -2,6 +2,9 @@ namespace Hm.Messaging;
 
 /// <summary>Defines sending and read-only provider discovery without supplying an orchestration implementation.</summary>
 /// <remarks>
+/// <para>The current built-in singleton implements registration and provider discovery. Both SendAsync
+/// overloads throw NotSupportedException until orchestration is implemented. The sending, cancellation,
+/// and scheduling guarantees below define the approved future behavior; they are not executed yet.</para>
 /// <para>Implementations must validate the complete call structure and resolve its batch before starting
 /// sends. Provider addressing selects one instance compatible with the payload channel; transport addressing
 /// selects providers matching both channel and transport; channel addressing selects all providers of that
@@ -15,13 +18,15 @@ namespace Hm.Messaging;
 /// send limit across calls in one DI instance: default one, configurable from one through 32, not a distributed
 /// limit. Round Robin assigns free slots per call, requeues calls with pending work, and admits new calls at
 /// the end. Each operation releases its own slot exactly once. Fairness ensures opportunities for progress,
-/// not delivery ordering, maximum latency, or provider-specific locking. No scheduler or DI implementation is supplied.</para>
+/// not delivery ordering, maximum latency, or provider-specific locking. DI and a synchronized limit boundary
+/// are implemented; scheduler admission and execution remain deferred.</para>
 /// <para>Cancellation removes that call's pending operations and signals its active providers. Await actual
 /// termination of those active operations before propagating an unwrapped OperationCanceledException, without
 /// a partial aggregate. Active operations retain their slots until termination. Independent calls continue
 /// unless they share the cancelled token. Providers own cooperative cancellation and external timeouts;
 /// a noncooperative provider may delay completion. Acceptance cannot be rolled back; retries can duplicate sends.</para>
-/// <para>The examples require an external implementation. Separate calls with independent tokens enable
+/// <para>The sending examples require an external orchestration implementation; discovery works with the
+/// registered Core singleton. Separate calls with independent tokens enable
 /// cancellation per provider or per channel; a shared token cancels every associated call. A batch call has
 /// one token for all its operations and cannot selectively cancel an internal subset.</para>
 /// </remarks>
@@ -79,6 +84,7 @@ public interface IMessaging
     /// <returns>A task producing a nonempty aggregate, even for one request. Acceptance is not proof of delivery.</returns>
     /// <exception cref="MessagingException">The request is null (NullRequest), or a critical failure prevents safe continuation.</exception>
     /// <exception cref="OperationCanceledException">The caller cancels; active operations terminate before cancellation propagates.</exception>
+    /// <exception cref="NotSupportedException">The current built-in implementation does not yet send messages.</exception>
     /// <remarks>A null argument is globally invalid and starts no sends. Consumer cancellation is not wrapped.
     /// One token covers every selected provider in this call; use separate calls for selective cancellation.</remarks>
     Task<MessagingResult> SendAsync(MessageRequest request, CancellationToken cancellationToken = default);
@@ -90,6 +96,7 @@ public interface IMessaging
     /// <exception cref="MessagingException">The sequence or an element is null (NullRequest), the sequence is empty
     /// (EmptyRequests), IDs repeat (DuplicateRequestId), or a critical failure prevents safe continuation.</exception>
     /// <exception cref="OperationCanceledException">The caller cancels; active operations terminate before cancellation propagates.</exception>
+    /// <exception cref="NotSupportedException">The current built-in implementation does not yet send messages.</exception>
     /// <remarks>Implementations must reject globally invalid structure before starting any send. Repeated IDs
     /// across separate calls are allowed and do not provide deduplication. Shared tokens cancel all associated
     /// calls, even across channels. Linked tokens can combine individual and global cancellation without Core
@@ -100,6 +107,6 @@ public interface IMessaging
     /// <returns>A non-null read-only collection of immutable descriptors exposing only instance, channel,
     /// and transport identifiers; no provider instances, implementation types, credentials, or configuration.</returns>
     /// <remarks>Consumers filter with LINQ using exact identifiers. Logical transport identity includes its
-    /// channel. This is the single parameterless discovery contract; no discovery implementation is supplied.</remarks>
+    /// channel. The registered singleton implements this single parameterless discovery contract.</remarks>
     IReadOnlyList<ProviderInfo> GetProviders();
 }

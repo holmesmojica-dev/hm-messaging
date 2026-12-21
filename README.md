@@ -28,7 +28,12 @@ The Validation & Error Contracts milestone adds sealed `ErrorCode`, static `Core
 `ValidationResult`, `MessageError`, and `MessagingException`. These are data contracts, not sending behavior.
 Phase 2.2 adds the provider interface, per-provider acceptance results, and immutable provider metadata.
 Phase 2.3 adds individual and aggregate message results, their status enums, and the messaging interface.
-Concrete providers, registration, routing, scheduling, and messaging orchestration remain planned functionality.
+Milestone 2.4 adds native DI registration, immutable provider discovery, explicit provider IDs, fixed and
+reloadable configuration, and serialized configuration-result callbacks. Its scheduler integration is limited
+to a synchronized concurrency-limit boundary. Routing, send orchestration, slot admission, and Round Robin
+execution remain planned functionality. Both built-in `IMessaging.SendAsync` overloads currently throw
+`NotSupportedException`; registration and discovery do not imply sending support. Concrete providers remain
+external to Core.
 There is no released package to install from this setup.
 
 The library assembly and namespace are `Hm.Messaging`. Its NuGet package identity is
@@ -49,6 +54,17 @@ hm-messaging/
 │   └── Hm.Messaging/
 │       ├── Abstractions/
 │       │   └── ErrorCodeCatalog.cs
+│       ├── Internal/
+│       │   ├── Messaging.cs
+│       │   ├── MessagingBuilder.cs
+│       │   ├── MessagingConfiguration.cs
+│       │   ├── MessagingConfigurationMonitor.cs
+│       │   └── SendScheduler.cs
+│       ├── ConfigurationChangeResult.cs
+│       ├── ConfigurationChangeStatus.cs
+│       ├── IMessagingBuilder.cs
+│       ├── MessagingOptions.cs
+│       ├── MessagingServiceCollectionExtensions.cs
 │       ├── ChannelId.cs
 │       ├── ErrorCode.cs
 │       ├── IMessagePayload.cs
@@ -97,6 +113,16 @@ hm-messaging/
 │       │   │   ├── MessagingResultTests.cs
 │       │   │   └── ResultSamples.cs
 │       │   └── MessageRequestTests.cs
+│       ├── Registration/
+│       │   ├── ConfigurationConcurrencyTests.cs
+│       │   ├── ConfigurationInitializationTests.cs
+│       │   ├── JsonConfigurationFixture.cs
+│       │   ├── JsonConfigurationIntegrationTests.cs
+│       │   ├── TrackingConfiguration.cs
+│       │   ├── DynamicConfigurationTests.cs
+│       │   ├── InitialConfigurationTests.cs
+│       │   ├── ProviderRegistrationTests.cs
+│       │   └── RegistrationSamples.cs
 │       ├── Identifiers/
 │       │   ├── ChannelIdTests.cs
 │       │   ├── ProviderIdTests.cs
@@ -147,12 +173,15 @@ the assembly for IntelliSense. See also [tests and coverage](#tests-and-coverage
 | --- | --- |
 | `ChannelId.Create(string value)` | Returns an immutable communication-channel identity with the exact supplied string in read-only `Value`. |
 | `TransportId.Create(string value)` | Returns an immutable transport value relative to a channel, retaining the exact string in read-only `Value`. Logical identity is the pair of ChannelId and TransportId; multiple instances may share that pair. |
-| `ProviderId.Create()` | Returns a new provider-instance identity with a generated, nonempty GUID in read-only `Value`. Retain the object for future registration and addressing. |
+| `ProviderId.Create()` | Returns a new provider-instance identity with a generated, nonempty GUID in read-only `Value`. Retain the object for registration and addressing. |
+| `ProviderId.Create(Guid value)` | Returns an immutable provider identity preserving a supplied nonempty GUID; use this for stable addressing across executions. |
 
 All three are sealed classes with private constructors, `IEquatable<T>`, object equality, consistent
-`GetHashCode`, `==`, and `!=`. No public constructor or factory accepts an external provider GUID.
-Creating a new ProviderId generates a new identity; reading or reusing the retained identifier preserves it.
-Automatic provider-ID generation when omitted during registration remains future functionality.
+`GetHashCode`, `==`, and `!=`. `ProviderId.Create()` generates a new identity; `ProviderId.Create(Guid)`
+preserves an explicit one and rejects `Guid.Empty` with `ArgumentException` (`value`). Reading or reusing an
+identifier preserves it. Provider packages generate an ID once per configured instance when the consumer
+omits one; Core does not overwrite identities declared by external providers. Duplicate values across
+registered instances are rejected when the Core singleton is resolved, regardless of provider type.
 
 Channel and transport values use ordinal, case-sensitive equality with no trimming, case conversion, or
 Unicode normalization. Nonblank strings containing leading/trailing whitespace are preserved exactly.
@@ -261,7 +290,7 @@ namespace ConsumerExamples
 ```
 
 Imagine the following future registrations using neutral instance labels and illustrative values.
-These labels do not denote concrete implementations, predefined identifiers, or available registration APIs:
+These labels do not denote concrete implementations or predefined identifiers:
 
 | Provider instance | ChannelId | TransportId |
 | --- | --- | --- |
@@ -297,12 +326,12 @@ Console.WriteLine(provider == retained); // True
 
 ### Planned provider discovery, routing, and isolation
 
-The following runtime behaviors preserve architectural continuity; their contracts are defined, but no
-provider discovery, routing, or isolation implementation is supplied:
+Provider discovery is implemented in milestone 2.4. Routing and per-provider isolation remain approved
+future behavior:
 
 - `IMessaging.GetProviders()` is the single parameterless discovery contract, returning a read-only collection of
   immutable `ProviderInfo` descriptors containing exclusively ProviderId, ChannelId, and TransportId. Consumers will filter
-  with LINQ. No additional discovery overloads, concrete instances/types, credentials, or configuration are exposed.
+  with LINQ. Discovery is implemented; no additional discovery overloads, concrete instances/types, credentials, or configuration are exposed.
 - Core will match exact identifier equality without namespace parsing, hierarchy, prefixes, or concrete-type inspection.
 - Each selected provider's `ValidatePayload` will check payload type compatibility and provider-specific content
   before that provider sends. Failure prevents sending only through that provider; other selected providers
@@ -525,9 +554,9 @@ registration, scheduling, cancellation handling, logging, or recovery. See [plan
 
 ## Provider contracts
 
-Phase 2.2 implements three contracts in `Hm.Messaging`. Core supplies no concrete provider, registration,
-discovery service, router, scheduler, or messaging orchestrator. Defining an interface does not supply a
-network implementation. See [validation and error contracts](#validation-and-error-contracts) for error handling
+Phase 2.2 implements three contracts in `Hm.Messaging`. Milestone 2.4 adds registration and provider
+discovery; Core still supplies no concrete provider, router, send scheduler, or messaging orchestrator.
+Defining an interface does not supply a network implementation. See [validation and error contracts](#validation-and-error-contracts) for error handling
 and [planned discovery and routing](#planned-provider-discovery-routing-and-isolation) for deferred behavior.
 
 | Public API | Responsibility |
@@ -645,11 +674,505 @@ ProviderInfo[] sameLogicalTransport = descriptors
 Console.WriteLine(sameLogicalTransport.Length); // 2; the beta descriptor has a different logical transport.
 ```
 
+## Provider registration and configuration
+
+Milestone 2.4 implements registration, provider identity validation, immutable discovery, and fixed or dynamic
+configuration through native .NET DI. All public APIs in this section are in `Hm.Messaging`.
+`IMessagingBuilder.Services` exposes the original `IServiceCollection`; its implementation is internal.
+There is no second container, provider registry, logging service, timer, or polling loop.
+
+`AddHmMessaging` has three overloads, each returning `IMessagingBuilder`:
+
+- `AddHmMessaging(IServiceCollection services)`: fixed default limit of one.
+- `AddHmMessaging(IServiceCollection services, Action<MessagingOptions> configureOptions)`: a fixed normalized copy.
+- `AddHmMessaging(IServiceCollection services, IConfiguration configuration, Action<ConfigurationChangeResult>? onConfigurationChangeResult = null)`:
+  an initially validated value and optional reload monitoring supplied by the configuration source.
+
+The extension syntax supplies the first parameter through `services`. A null collection, action, or configuration
+throws `ArgumentNullException`; a null callback is supported. A pre-existing `IMessaging` registration causes
+`InvalidOperationException` immediately for every overload. Use a different service collection for another
+independent Core instance. No temporary `ServiceProvider` is built while registering.
+
+At least one `IMessagingProvider` must be registered before resolving `IMessaging`. Core validates the provider
+collection at singleton construction: a null collection throws `ArgumentNullException`; an empty collection,
+null provider, missing identity, or duplicate ProviderId value throws `InvalidOperationException`. Channel and
+transport identities must also be non-null. Duplicate identity detection is independent of provider type.
+A nonempty explicit GUID can be preserved using `ProviderId.Create(Guid)`; `Guid.Empty` is rejected at creation.
+Use separate configured instances with distinct IDs, even when their type, channel, and transport are identical.
+Retain the ID supplied to registration for later request addressing; registration extensions return the builder,
+not an ID. Provider IDs are neither assigned nor replaced by Core.
+
+Core, its synchronized limit boundary, and the optional dynamic monitor are singleton services registered by
+factories. Register providers and their dependencies as thread-safe singletons as well. Native DI owns objects
+created by its factories and disposes them with the container; consumers retain responsibility for instances
+registered directly with `AddSingleton(instance)` and for configuration roots they supply. The monitor never
+owns or disposes the consumer's `IConfiguration`. Independent containers have independent Core state.
+
+The built-in `IMessaging` currently implements `GetProviders()` only. Both `SendAsync` overloads throw
+`NotSupportedException` immediately and invoke no provider. Routing, request orchestration, fair slot admission,
+and send execution are deferred. The internal scheduler integration stores and updates a synchronized limit;
+it does not yet execute sends. The sending/cancellation examples elsewhere describe future contract behavior.
+
+### Default and fixed configuration
+
+The following standalone examples register Core; add at least one external singleton provider before resolving
+`IMessaging` (see the complete [external provider example](#developing-and-registering-an-external-provider)).
+Native host applications normally supply the standard DI and configuration packages. Standalone consumers need
+`Microsoft.Extensions.DependencyInjection`; examples constructing a configuration root also need
+`Microsoft.Extensions.Configuration`. Core depends on their abstractions and on native options/primitives.
+
+```csharp
+using Hm.Messaging;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
+IMessagingBuilder builder = services.AddHmMessaging(); // Fixed at 1; no subscription.
+```
+
+```csharp
+using Hm.Messaging;
+using Microsoft.Extensions.DependencyInjection;
+
+var services = new ServiceCollection();
+MessagingOptions? captured = null;
+IMessagingBuilder builder = services.AddHmMessaging(options =>
+{
+    options.MaxConcurrentSends = 50; // Normalized to 32 before service registration.
+    captured = options;
+});
+captured!.MaxConcurrentSends = 7; // Core retains its fixed copy of 32.
+```
+
+`MessagingOptions` is sealed and has only mutable `int MaxConcurrentSends`, initially one. Assignment itself
+does not validate or update Core. Omitting assignment in the action retains one. The action runs once during
+registration; an exception it throws propagates unchanged and Core adds no partial service descriptors.
+Fixed configuration never subscribes, even if the action reads values from an `IConfiguration`.
+
+### Conversion, validation, and normalization
+
+Initial and dynamic configuration share the same conversion and normalization rules:
+
+| Requested value | Outcome |
+| --- | --- |
+| Integer 1 through 32 | Accepted without adjustment. |
+| 0 | Normalized to 1. |
+| Positive integer greater than 32, up to `int.MaxValue` | Normalized to 32. |
+| Negative integer | Rejected. |
+| Missing/null, empty/whitespace, noninteger text, decimal text, or overflow beyond `int` | Rejected. |
+
+Text uses invariant-culture `int.TryParse` with integer styles. Surrounding whitespace and a leading sign are
+accepted when an integer can be parsed, but raw text is retained for comparison and reporting. Core never
+rewrites the configuration source. The default of one applies only to the default/action overloads, never as
+a fallback for missing `IConfiguration` values.
+
+Invalid initial values cause `OptionsValidationException` in `AddHmMessaging` before adding Core services,
+without calling the callback. The failures identify the option path. Initial valid values do not notify the
+consumer. An initial normalization invokes the optional callback once before adding services; its snapshot
+has `PreviousValue = null`. An exception from that callback prevents partial registration as described below.
+
+### Dynamic configuration, chosen sections, and recovery
+
+Pass any root or section; Core reads only the relative `MaxConcurrentSends` key. No section name or hierarchy
+is reserved. Only the `IConfiguration` overload monitors reloads, including when the callback is omitted.
+The source must actually emit reload notifications. Editing a value without a notification does not promise
+an update, and source-level errors such as malformed JSON can prevent any notification from reaching Core.
+
+These examples accept configuration owned by the application and are independent of any particular host:
+
+```csharp
+using Hm.Messaging;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace DynamicRegistrationExamples;
+public static class Registration
+{
+    public static IMessagingBuilder WithoutNotifications(IServiceCollection services, IConfiguration root)
+    {
+        return services.AddHmMessaging(root.GetSection("Application:Messaging"));
+    }
+
+    public static IMessagingBuilder WithNotifications(IServiceCollection services, IConfiguration root)
+    {
+        return services.AddHmMessaging(root.GetSection("Application:Messaging"), ConsumerDiagnostics.Report);
+    }
+}
+
+public static class ConsumerDiagnostics
+{
+    public static void Report(ConfigurationChangeResult result)
+    {
+        try
+        {
+            // Diagnostics belong to the consumer; Core has no internal logging dependency.
+            System.Console.WriteLine($"{result.OptionPath}: {result.PreviousValue} -> {result.RequestedValue}; " +
+                $"{result.Status}, effective {result.EffectiveValue}, {result.Reason}");
+        }
+        catch (System.Exception failure)
+        {
+            // The consumer chooses how to handle its own diagnostic failures.
+            System.Console.Error.WriteLine(failure.Message);
+        }
+    }
+}
+```
+
+Registration and singleton initialization are separate Fail Fast boundaries. `AddHmMessaging` validates
+registration-time configuration and preserves its normalization-notification behavior. Dynamic monitoring
+becomes active when `IMessaging` is first resolved; the monitor subscribes before reading and validating the
+current value under synchronization. This current value is a fresh initialization baseline, not a replay of
+runtime changes. A valid or normalized baseline initializes the scheduler's effective limit silently, including
+when the value changed since registration. Earlier changes are not replayed and initialization alone never
+invokes the callback.
+
+An invalid initialization baseline propagates `OptionsValidationException` from `GetRequiredService<IMessaging>()`.
+Core releases the failed monitor's subscription and does not cache a partially initialized monitor or scheduler.
+If the consumer handles the exception, corrects configuration, and resolves again, initialization can succeed
+without duplicate subscriptions or callbacks. Core does not explicitly terminate the application. Once
+initialization succeeds, an invalid runtime change instead produces Rejected and retains the last valid
+effective concurrency limit; it does not throw `OptionsValidationException`. Consumers must distinguish
+and handle these boundaries.
+
+Each reload reads the current value under synchronization and compares its exact raw text with the last
+observed value, including invalid or missing values. An identical value causes no conversion, validation,
+normalization, state update, scheduler call, or notification. A distinct raw value always produces a result
+when a callback exists, even if the effective limit does not change: 40 -> 50 reports Normalized at 32;
+0 -> 1 reports Accepted at 1. Only changed effective limits reach the internal scheduler boundary.
+
+At runtime an invalid value, deletion of a key/section, or null value retains the last valid effective
+concurrency limit and reports Rejected; monitoring continues. Repeated invalid text or absence does not generate repeated notices
+when unrelated sections reload. A different invalid value generates a new rejection. A later valid value
+recovers normally. Set 1 explicitly to return to one (0 also normalizes to one).
+
+The following method demonstrates runtime recovery using an application-owned root built exclusively with
+an in-memory configuration provider and an external provider factory. Reloading this root preserves the
+values assigned in memory. The provider is used only for registration/discovery; no sends are attempted:
+
+```csharp
+using System;
+using Hm.Messaging;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace ConfigurationRecoveryExamples;
+public static class Recovery
+{
+    public static void Inspect(Func<IServiceProvider, IMessagingProvider> createProvider)
+    {
+        IConfigurationRoot root = new ConfigurationBuilder()
+            .AddInMemoryCollection(new System.Collections.Generic.Dictionary<string, string?>
+            {
+                ["MaxConcurrentSends"] = "10"
+            }).Build();
+        using IDisposable rootLifetime = (IDisposable)root;
+        var services = new ServiceCollection();
+        services.AddHmMessaging(root, result => Console.WriteLine($"{result.Status}: {result.EffectiveValue}"));
+        services.AddSingleton(createProvider);
+        using ServiceProvider container = services.BuildServiceProvider();
+        IMessaging messaging = container.GetRequiredService<IMessaging>();
+        Console.WriteLine(messaging.GetProviders().Count);
+
+        root["MaxConcurrentSends"] = "invalid";
+        root.Reload(); // Rejected; retain 10.
+        root["MaxConcurrentSends"] = null;
+        root.Reload(); // Rejected; retain 10 and keep observing.
+        root["MaxConcurrentSends"] = "20";
+        root.Reload(); // Accepted; effective 20.
+        root["MaxConcurrentSends"] = "50";
+        root.Reload(); // Normalized; effective 32.
+    } // Container disposal unsubscribes the internal monitor.
+}
+```
+
+Assigning through an arbitrary `IConfigurationRoot` does not guarantee persistence to its underlying source
+or preservation across reloads. File-based providers can replace in-memory assignments when reloaded. For file-based recovery,
+update the actual source and wait for the provider to deliver its corrected value; see the JSON example below.
+
+### Initialization errors and real JSON reload sources
+
+For standalone file-based configuration, the consumer also references
+`Microsoft.Extensions.Configuration.Json`. The source owns its file-watching behavior; Core only uses
+`IConfiguration` reload tokens. The following example accepts an external singleton provider factory and a
+path to an application-owned JSON file containing `MaxConcurrentSends` at the root:
+
+```csharp
+using System;
+using Hm.Messaging;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+namespace JsonConfigurationExamples;
+public static class Application
+{
+    public static void Inspect(string appsettingsPath, Func<IServiceProvider, IMessagingProvider> createProvider)
+    {
+        IConfigurationRoot configuration = new ConfigurationBuilder()
+            .AddJsonFile(appsettingsPath, optional: false, reloadOnChange: true).Build();
+        try
+        {
+            var services = new ServiceCollection();
+            try
+            {
+                services.AddHmMessaging(configuration); // Registration-time Fail Fast validation.
+            }
+            catch (OptionsValidationException failure)
+            {
+                Console.Error.WriteLine($"Invalid registration configuration: {failure.Message}");
+                throw;
+            }
+            services.AddSingleton(createProvider);
+            using ServiceProvider container = services.BuildServiceProvider();
+            IMessaging messaging;
+            try
+            {
+                messaging = container.GetRequiredService<IMessaging>(); // Fresh initialization baseline.
+            }
+            catch (OptionsValidationException failure)
+            {
+                Console.Error.WriteLine($"Invalid initialization baseline: {failure.Message}");
+                // The consumer chooses whether/how to correct configuration and retry.
+                configuration["MaxConcurrentSends"] = "10";
+                messaging = container.GetRequiredService<IMessaging>(); // Successful retry is supported.
+            }
+            Console.WriteLine(messaging.GetProviders().Count); // Discovery only; sending remains unavailable.
+        }
+        finally { (configuration as IDisposable)?.Dispose(); }
+    }
+}
+```
+
+This illustrative correction sets the consumer-owned configuration value in memory; it does not persist an
+edit to JSON. Consumers that update the file must wait for their configuration source to load the corrected
+value before retrying. Reload notifications received after successful initialization follow the runtime rules
+above. Initial normalization during registration still notifies when a callback was supplied, but normalizing
+the later singleton baseline is silent.
+
+### Configuration results, callbacks, exceptions, and disposal
+
+`ConfigurationChangeResult` is sealed and immutable, with exactly these read-only properties:
+
+| Property | Meaning |
+| --- | --- |
+| `string OptionPath` | Full path for a supplied section, or the relative key for a root. |
+| `int? PreviousValue` | Previous effective limit; null only for normalization during registration. |
+| `string? RequestedValue` | Unmodified observed text; null for a missing key or null value. |
+| `int EffectiveValue` | Effective limit after processing, always 1 through 32. |
+| `ConfigurationChangeStatus Status` | Accepted without adjustment, Normalized into range, or Rejected while retaining the limit. |
+| `string? Reason` | English normalization/rejection explanation; optional for Accepted. |
+
+State and the effective limit are updated before results are queued. One executor drains informative callbacks
+in FIFO processing order outside internal locks; two callbacks never run simultaneously for one monitor.
+A blocked callback does not hold Core's locks: independently delivered root notifications can still update
+the effective limit and enqueue later notices. However, an upstream synchronous source can delay those
+notifications. Real `appsettings.json` tests with Microsoft's JSON file provider and `reloadOnChange` enabled
+confirmed that a blocked consumer callback holds its current provider notification chain: a second physical
+file-change token may fire while the provider has not yet loaded or delivered the new value. Once the callback
+returns, the provider can continue and Core processes the next observed value. Core's root-token adaptation
+does not make the upstream file provider asynchronous.
+
+Keep callbacks brief and handle consumer failures locally. The current design does not add background
+workers, polling, timers, or asynchronous callback dispatch to circumvent this source limitation. Sources may
+also group reloads; FIFO applies to observed results and does not promise one result per file write.
+Callback code may inspect Core state or trigger another reload without running under an internal lock.
+
+If the consumer callback throws, Core wraps it in `MessagingException` using
+`CoreErrorCodeCatalog.UnexpectedFailure`, preserves the original `InnerException`, and identifies
+`onConfigurationChangeResult` in the English message. The exception propagates; applied changes are not
+rolled back. Runtime failure interrupts the current drain, discards all pending notices, and releases the
+executor. It does not retry the failed callback or automatically recover discarded notices. If the application
+continues, new changes can still be processed and notified. Without a callback there is no notification work.
+
+Registration-time normalization callback failures propagate directly from registration. Initialization
+validation failures propagate separately from first singleton resolution. Later callback exceptions originate on
+a reload or queue-drain context and may be wrapped further by configuration infrastructure (for example in
+`AggregateException`). A try/catch around `AddHmMessaging` does not catch later failures, and Core neither
+guarantees process termination nor supplies a global exception handler. Consumers must control exceptions
+inside their callbacks and decide how to log or report them. For initial validation and callback failures:
+
+```csharp
+using System;
+using Hm.Messaging;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+namespace ConfigurationFailureExamples;
+public static class Registration
+{
+    public static IMessagingBuilder Configure(IServiceCollection services, IConfiguration configuration)
+    {
+        try
+        {
+            return services.AddHmMessaging(configuration, result => Console.WriteLine(result.Status));
+        }
+        catch (OptionsValidationException failure)
+        {
+            Console.Error.WriteLine(failure.Message); // Missing or invalid initial option.
+            throw;
+        }
+        catch (MessagingException failure)
+        {
+            Console.Error.WriteLine(failure.InnerException?.Message); // Initial normalization callback failed.
+            throw;
+        }
+    }
+}
+```
+
+DI owns the dynamic monitor. Disposing the container cancels its subscription, discards queued notices, and
+prevents further observations, limit updates, and callback claims. A callback already claimed for execution
+may complete after disposal; disposal does not wait for it. Repeated disposal is safe. Core never invokes
+consumer code while holding its state/scheduler locks and does not hold locks while external sends execute.
+The current milestone does not execute sends; that last rule also governs the future scheduler.
+
+The approved future scheduler shares the effective limit across calls/providers in one DI instance.
+An increase makes additional capacity available; a reduction immediately limits new admissions without
+cancelling active sends. For example, 15 active sends with 15 -> 10 -> 20 may admit five more without first
+waiting to drop below 10. With 15 -> 10 -> 5, no new send starts until active sends fall below 5.
+Fair Round Robin admission, real active-send behavior, and cancellation interactions require subsequent
+scheduler implementation and are not validated by the configuration-only limit boundary. A maximum of 32
+is not a guarantee of any provider's capacity; the consumer chooses a suitable value.
+
+### Developing and registering an external provider
+
+Provider packages expose `AddMessaging{ProviderName}(this IMessagingBuilder ...)`, use `builder.Services`
+to register `IMessagingProvider` singleton factories and dependencies, and return the same builder. A single
+type may have multiple configured instances. There is no adapter/base provider requirement. Identity,
+validation, singleton thread safety, cancellation, resource ownership, and acceptance semantics remain
+provider responsibilities; see [provider contracts](#provider-contracts).
+
+This complete consumer-assembly example uses neutral illustrative identifiers and a consumer-owned transport
+delegate. It is not an official channel/transport catalog or provider package. The sample delegate simply
+illustrates the acceptance contract and performs no actual delivery. Replace it with thread-safe transport
+work in the external package. Discovery works now; Core sending remains explicitly unavailable.
+
+```csharp
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Hm.Messaging;
+using Hm.Messaging.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace ExternalProviderExamples;
+
+public sealed class ExamplePayload(string content) : IMessagePayload
+{
+    public ChannelId ChannelId { get; } = ChannelId.Create("dev.example.channel");
+    public string Content { get; } = content;
+}
+
+public sealed class ExampleErrorCodeCatalog : ErrorCodeCatalog
+{
+    private ExampleErrorCodeCatalog() { }
+    public static ErrorCode InvalidPayload { get; } = new ExampleErrorCodeCatalog().Create("INVALID_PAYLOAD");
+}
+
+public sealed class ExampleClient(Func<ExamplePayload, CancellationToken, Task<ProviderSendResult>> submit)
+{
+    // The supplied transport delegate must itself support concurrent calls and cancellation.
+    public Task<ProviderSendResult> SubmitAsync(ExamplePayload payload, CancellationToken cancellationToken)
+        => submit(payload, cancellationToken);
+}
+
+public sealed class ExampleProvider : IMessagingProvider
+{
+    private readonly ExampleClient client;
+    public ExampleProvider(ExampleClient client, ProviderId? providerId = null)
+    {
+        this.client = client;
+        ProviderId = providerId ?? ProviderId.Create(); // Generate exactly once for this instance.
+    }
+    public ProviderId ProviderId { get; }
+    public ChannelId ChannelId { get; } = ChannelId.Create("dev.example.channel");
+    public TransportId TransportId { get; } = TransportId.Create("primary");
+
+    public ValidationResult ValidatePayload(IMessagePayload payload)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        return payload is ExamplePayload example && !string.IsNullOrWhiteSpace(example.Content)
+            ? ValidationResult.Success()
+            : ValidationResult.Failure([new ValidationError(ExampleErrorCodeCatalog.InvalidPayload,
+                "A compatible payload with nonblank content is required.", "Content")]);
+    }
+
+    public Task<ProviderSendResult> SendAsync(IMessagePayload payload, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        cancellationToken.ThrowIfCancellationRequested();
+        ValidationResult validation = ValidatePayload(payload); // Preserve invariants on direct calls too.
+        if (!validation.IsValid)
+        {
+            return Task.FromResult(ProviderSendResult.Failed([new MessageError(
+                validation.Errors[0].Code, validation.Errors[0].Message, affectedElement: "Content")]));
+        }
+        return client.SubmitAsync((ExamplePayload)payload, cancellationToken);
+    }
+}
+
+public static class ExampleProviderExtensions
+{
+    public static IMessagingBuilder AddMessagingExample(this IMessagingBuilder builder, ProviderId? providerId = null)
+    {
+        builder.Services.AddSingleton<IMessagingProvider>(services =>
+            new ExampleProvider(services.GetRequiredService<ExampleClient>(), providerId));
+        return builder;
+    }
+}
+
+public static class Application
+{
+    public static void Inspect()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(_ => new ExampleClient((payload, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult(ProviderSendResult.Accepted()); // Illustrative acceptance, not delivery.
+        }));
+        var stableId = ProviderId.Create(Guid.Parse("8a903dd2-4d88-4ff3-980a-b59c6564eedd"));
+        services.AddHmMessaging(options => options.MaxConcurrentSends = 10)
+            .AddMessagingExample(stableId)
+            .AddMessagingExample();
+        using ServiceProvider container = services.BuildServiceProvider();
+        IMessaging messaging = container.GetRequiredService<IMessaging>();
+        foreach (ProviderInfo info in messaging.GetProviders())
+        {
+            Console.WriteLine($"{info.ProviderId.Value}: {info.ChannelId.Value}/{info.TransportId.Value}");
+        }
+    }
+}
+```
+
+Direct DI remains supported, with the same identities and lifetime requirements. It ends the fluent builder
+chain; return to the native collection to add descriptors. For example, an application-owned factory can be
+registered without the fluent extension:
+
+```csharp
+using System;
+using Hm.Messaging;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace DirectProviderRegistrationExamples;
+public static class Registration
+{
+    public static IServiceCollection Configure(Func<IServiceProvider, IMessagingProvider> createProvider)
+    {
+        var services = new ServiceCollection();
+        services.AddHmMessaging();
+        services.AddSingleton(createProvider); // Factory-created provider; owned by native DI.
+        return services;
+    }
+}
+```
+
 ## Messaging outcome statuses
 
 Phase 2.3 defines `MessageStatus`, `MessageResult`, `MessagingStatus`, `MessagingResult`, and `IMessaging`
 in `Hm.Messaging`. Result factories construct immutable data and calculate aggregate status. The interface
-defines the approved service behavior, but Core supplies no messaging implementation or orchestration yet.
+defines the approved service behavior. Core supplies an `IMessaging` singleton with provider discovery;
+sending orchestration remains deferred, and both `SendAsync` overloads currently throw `NotSupportedException`.
 
 | `MessageStatus` | Individual outcome |
 | --- | --- |
@@ -790,7 +1313,7 @@ public sealed class ExampleErrorCodeCatalog : ErrorCodeCatalog
 }
 ```
 
-### Messaging interface: defined contract, deferred implementation
+### Messaging interface: implemented discovery, deferred sending
 
 `IMessaging` exposes only:
 
@@ -798,9 +1321,11 @@ public sealed class ExampleErrorCodeCatalog : ErrorCodeCatalog
 - `Task<MessagingResult> SendAsync(IEnumerable<MessageRequest> requests, CancellationToken cancellationToken = default)`.
 - `IReadOnlyList<ProviderInfo> GetProviders()`.
 
-Both send overloads return aggregates, even for one request. `GetProviders` is synchronous and returns read-only,
+The approved future send overloads return aggregates, even for one request. The current built-in
+implementation throws `NotSupportedException` immediately for both overloads and does not invoke providers. `GetProviders` is synchronous and returns read-only,
 immutable metadata with no implementation instances, types, credentials, or configuration. Consumers filter
-using LINQ; transport queries include the channel. No additional discovery overloads or runtime service are supplied.
+using LINQ; transport queries include the channel. Register the singleton through `AddHmMessaging` and
+resolve it after registering at least one provider. No additional discovery overloads are supplied.
 
 The approved future implementation must validate the complete call structure and resolve the batch before
 starting sends. Globally null requests/sequences/elements, empty batches, and duplicate input request IDs cause
