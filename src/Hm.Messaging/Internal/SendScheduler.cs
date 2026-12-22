@@ -174,9 +174,20 @@ internal sealed class SendScheduler(int initialLimit)
 
         internal override void Complete()
         {
-            _ = Token.IsCancellationRequested || Cancelled
-                ? Completion.TrySetCanceled(Token)
-                : Faults.Count != 0 ? Completion.TrySetException(Faults) : Completion.TrySetResult(Array.AsReadOnly(results));
+            if (Token.IsCancellationRequested || Cancelled)
+            {
+                _ = Completion.TrySetCanceled(Token);
+                return;
+            }
+            else if (Faults.Count != 0)
+            {
+                _ = Completion.TrySetException(Faults);
+                return;
+            }
+            else
+            {
+                _ = Completion.TrySetResult(Array.AsReadOnly(results));
+            }
         }
     }
 }
