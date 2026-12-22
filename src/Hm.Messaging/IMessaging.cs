@@ -4,7 +4,7 @@ namespace Hm.Messaging;
 /// <remarks>
 /// <para>The current built-in singleton implements registration and provider discovery. Both SendAsync
 /// overloads throw NotSupportedException until orchestration is implemented. The sending, cancellation,
-/// and scheduling guarantees below define the approved future behavior; they are not executed yet.</para>
+/// and scheduling guarantees below define future public orchestration. The internal scheduler is implemented in isolation.</para>
 /// <para>Implementations must validate the complete call structure and resolve its batch before starting
 /// sends. Provider addressing selects one instance compatible with the payload channel; transport addressing
 /// selects providers matching both channel and transport; channel addressing selects all providers of that
@@ -14,12 +14,12 @@ namespace Hm.Messaging;
 /// message error preserving code, message and element context with transient false. Expected provider errors
 /// are preserved. Unexpected provider exceptions are isolated per operation, wrapped in MessagingException
 /// with the original inner exception, and retained in the corresponding MessageError; other operations continue.</para>
-/// <para>Implementations must support concurrent calls. The approved future singleton scheduler shares its
+/// <para>Implementations must support concurrent calls. The internal singleton scheduler shares its
 /// send limit across calls in one DI instance: default one, configurable from one through 32, not a distributed
 /// limit. Round Robin assigns free slots per call, requeues calls with pending work, and admits new calls at
 /// the end. Each operation releases its own slot exactly once. Fairness ensures opportunities for progress,
 /// not delivery ordering, maximum latency, or provider-specific locking. DI and a synchronized limit boundary
-/// are implemented; scheduler admission and execution remain deferred.</para>
+/// and internal Round Robin scheduling are implemented; connection to public sending remains deferred.</para>
 /// <para>Cancellation removes that call's pending operations and signals its active providers. Await actual
 /// termination of those active operations before propagating an unwrapped OperationCanceledException, without
 /// a partial aggregate. Active operations retain their slots until termination. Independent calls continue

@@ -29,9 +29,8 @@ The Validation & Error Contracts milestone adds sealed `ErrorCode`, static `Core
 Phase 2.2 adds the provider interface, per-provider acceptance results, and immutable provider metadata.
 Phase 2.3 adds individual and aggregate message results, their status enums, and the messaging interface.
 Milestone 2.4 adds native DI registration, immutable provider discovery, explicit provider IDs, fixed and
-reloadable configuration, and serialized configuration-result callbacks. Its scheduler integration is limited
-to a synchronized concurrency-limit boundary. Routing, send orchestration, slot admission, and Round Robin
-execution remain planned functionality. Both built-in `IMessaging.SendAsync` overloads currently throw
+reloadable configuration, and serialized configuration-result callbacks. Milestone 2.5 implements the internal, domain-agnostic scheduler with shared capacity, Round Robin admission,
+and per-call cancellation. Routing and public send orchestration remain planned functionality. Both built-in `IMessaging.SendAsync` overloads currently throw
 `NotSupportedException`; registration and discovery do not imply sending support. Concrete providers remain
 external to Core.
 There is no released package to install from this setup.
@@ -555,7 +554,7 @@ registration, scheduling, cancellation handling, logging, or recovery. See [plan
 ## Provider contracts
 
 Phase 2.2 implements three contracts in `Hm.Messaging`. Milestone 2.4 adds registration and provider
-discovery; Core still supplies no concrete provider, router, send scheduler, or messaging orchestrator.
+discovery; milestone 2.5 adds internal scheduling. Concrete providers, routing, and public messaging orchestration remain deferred.
 Defining an interface does not supply a network implementation. See [validation and error contracts](#validation-and-error-contracts) for error handling
 and [planned discovery and routing](#planned-provider-discovery-routing-and-isolation) for deferred behavior.
 
@@ -709,9 +708,8 @@ registered directly with `AddSingleton(instance)` and for configuration roots th
 owns or disposes the consumer's `IConfiguration`. Independent containers have independent Core state.
 
 The built-in `IMessaging` currently implements `GetProviders()` only. Both `SendAsync` overloads throw
-`NotSupportedException` immediately and invoke no provider. Routing, request orchestration, fair slot admission,
-and send execution are deferred. The internal scheduler integration stores and updates a synchronized limit;
-it does not yet execute sends. The sending/cancellation examples elsewhere describe future contract behavior.
+`NotSupportedException` immediately and invoke no provider. Routing and public request orchestration are deferred. The internal scheduler admits controlled operation
+delegates; it is not yet connected to provider sends. The sending/cancellation examples elsewhere describe future contract behavior.
 
 ### Default and fixed configuration
 
@@ -1024,15 +1022,48 @@ DI owns the dynamic monitor. Disposing the container cancels its subscription, d
 prevents further observations, limit updates, and callback claims. A callback already claimed for execution
 may complete after disposal; disposal does not wait for it. Repeated disposal is safe. Core never invokes
 consumer code while holding its state/scheduler locks and does not hold locks while external sends execute.
-The current milestone does not execute sends; that last rule also governs the future scheduler.
+The internal scheduler executes controlled operations without holding its lock; public provider sends remain unavailable.
 
-The approved future scheduler shares the effective limit across calls/providers in one DI instance.
+The implemented internal scheduler shares the effective limit across logical calls and result types in one DI instance.
 An increase makes additional capacity available; a reduction immediately limits new admissions without
 cancelling active sends. For example, 15 active sends with 15 -> 10 -> 20 may admit five more without first
 waiting to drop below 10. With 15 -> 10 -> 5, no new send starts until active sends fall below 5.
-Fair Round Robin admission, real active-send behavior, and cancellation interactions require subsequent
-scheduler implementation and are not validated by the configuration-only limit boundary. A maximum of 32
+Round Robin admission and cancellation are exercised using controlled delegates; integration with real provider sends
+remains deferred to orchestration. A maximum of 32
 is not a guarantee of any provider's capacity; the consumer chooses a suitable value.
+
+### Internal scheduling and deferred public sending
+
+The internal singleton groups independent `Func<CancellationToken, Task<TResult>>` operations by logical
+call. All result types share the same capacity. New calls join the tail; one operation is admitted per turn,
+and a call with remaining work returns to the tail. Available slots are filled immediately and released
+individually. Admission fairness does not imply completion order, delivery order, or bounded latency.
+
+Reservation, committed start, cancellation, limit changes, and release are synchronized. A reservation
+counts against capacity immediately. Cancellation before committed start skips the delegate; after committed
+start the operation receives the original token and retains its slot until actual termination. Pending work
+is removed promptly. A cancelled call waits only for its own active work, then completes with cancellation
+and no partial results. Noncooperative work can delay its own call. Consumer token sources are never cancelled.
+
+Each logical call captures its originating .NET execution context before enumerating operations. Every
+operation starts in that call's captured context, including `AsyncLocal` values, and normal async continuations
+preserve it. Operations do not inherit the context of another completing call, a cancellation callback, or a
+configuration reload. `ExecutionContext.SuppressFlow()` is respected: a call submitted with flow suppressed
+starts operations in a context-neutral thread-pool environment. Native context restoration isolates operations
+from one another, and context-change notification handlers run outside Core locks. Context capture does not
+deep-copy mutable objects referenced by AsyncLocal values; their ownership remains the consumer's responsibility.
+
+Results retain input-operation order. All original exceptions from a faulted operation task are preserved, including tasks with multiple faults,
+without adding a duplicate of the exception exposed by `await`. Synchronous delegate exceptions are also retained;
+the call drains before reporting its faults, while unrelated calls continue. Requested call cancellation takes
+precedence over ordinary faults. The scheduler creates no messaging-domain errors or results. Cancellation
+registrations are unregistered without waiting under scheduler locks.
+
+Limit increases admit additional work; reductions preserve existing reservations and block new admission
+while occupied capacity meets or exceeds the latest limit. One-shot asynchronous dispatch keeps delegates
+off the configuration monitor's update stack. No permanent worker, polling loop, timer, retry, or logging
+service is introduced. Both public `IMessaging.SendAsync` overloads still throw `NotSupportedException`;
+`GetProviders()` remains available. Public routing, sending and cancellation orchestration are deferred.
 
 ### Developing and registering an external provider
 

@@ -101,8 +101,8 @@ public static class MessagingServiceCollectionExtensions
     /// Later changes can still be processed. Configuration infrastructure may wrap the propagated exception.
     /// Consumers must handle their own callback exceptions; a catch around registration does not catch later failures.</para>
     /// <para>Disposal unsubscribes and discards pending notices without waiting for a callback already claimed
-    /// for execution, which may finish afterwards. No later callbacks or limit updates are admitted. Full send
-    /// scheduling, cancellation, and Round Robin execution remain deferred; this milestone configures their limit boundary.</para>
+    /// for execution, which may finish afterwards. No later callbacks or limit updates are admitted. Internal scheduling supports Round Robin
+    /// admission and per-call cancellation; public send orchestration and provider routing remain deferred.</para>
     /// </remarks>
     /// <example>
     /// <code>
