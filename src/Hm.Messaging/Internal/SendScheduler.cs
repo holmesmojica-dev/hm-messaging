@@ -179,15 +179,12 @@ internal sealed class SendScheduler(int initialLimit)
                 _ = Completion.TrySetCanceled(Token);
                 return;
             }
-            else if (Faults.Count != 0)
+            if (Faults.Count != 0)
             {
                 _ = Completion.TrySetException(Faults);
                 return;
             }
-            else
-            {
-                _ = Completion.TrySetResult(Array.AsReadOnly(results));
-            }
+            _ = Completion.TrySetResult(Array.AsReadOnly(results));
         }
     }
 }
