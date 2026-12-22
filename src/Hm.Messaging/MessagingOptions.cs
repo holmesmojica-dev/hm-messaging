@@ -4,8 +4,7 @@ namespace Hm.Messaging;
 /// <remarks>The registration boundary copies and normalizes this value. Later mutations of this object
 /// do not change fixed configuration. Zero normalizes to one, values above 32 normalize to 32, and
 /// negatives are rejected during registration with <see cref="Microsoft.Extensions.Options.OptionsValidationException" />.
-/// The limit does not guarantee the capacity of individual providers. Sending and scheduling remain
-/// separate implementation milestones.</remarks>
+/// The limit does not guarantee the capacity of individual providers. Internal scheduling is implemented; public sending orchestration remains deferred.</remarks>
 /// <example>
 /// <code>
 /// using Hm.Messaging;
