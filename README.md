@@ -4,10 +4,10 @@
   <img src="https://raw.githubusercontent.com/holmesmojica-dev/hm-messaging/main/icon.png" alt="HM Messaging logo" width="128" height="128" />
 </p>
 
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/holmesmojica-dev/hm-messaging/blob/main/LICENSE)
-[![.NET](https://img.shields.io/badge/.NET-10-512BD4)](https://dotnet.microsoft.com/)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=holmesmojica-dev_hm-messaging-core&metric=alert_status&branch=main)](https://sonarcloud.io/summary/overall?id=holmesmojica-dev_hm-messaging-core&branch=main)
 [![Code Coverage](https://sonarcloud.io/api/project_badges/measure?project=holmesmojica-dev_hm-messaging-core&metric=coverage&branch=main)](https://sonarcloud.io/summary/overall?id=holmesmojica-dev_hm-messaging-core&branch=main)
+[![License](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/holmesmojica-dev/hm-messaging/blob/main/LICENSE)
+[![.NET](https://img.shields.io/badge/.NET-10-512BD4)](https://dotnet.microsoft.com/)
 
 HM Messaging Core is a channel-agnostic .NET library for immutable messaging contracts, provider registration,
 configuration, and provider discovery. Concrete channels, transports, and providers belong in external packages.
