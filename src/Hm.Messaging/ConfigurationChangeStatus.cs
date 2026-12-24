@@ -10,6 +10,6 @@ public enum ConfigurationChangeStatus
     /// <summary>Zero was adjusted to one or a positive integer above 32 was adjusted to 32.</summary>
     Normalized,
 
-    /// <summary>The requested value was invalid or missing; the last effective limit was retained.</summary>
+    /// <summary>The requested value was invalid or missing; the last valid effective limit was retained.</summary>
     Rejected
 }

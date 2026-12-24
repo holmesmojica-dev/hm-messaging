@@ -1,31 +1,17 @@
 # CI Quality and SonarQube Cloud
 
-## Implementation status
+## Scope
 
-The `Quality` workflow implements Phase 1.3 for pull requests targeting `main` and pushes to `main`.
+The `Quality` workflow runs for pull requests targeting `main` and pushes to `main`.
 It has no path filters, feature-branch push triggers, manual trigger, publication permissions, or Delivery jobs.
-Local validation and commit-specific staged-content consistency remain separate entry points.
-
-The infrastructure is implemented. The owner confirms external SonarQube Cloud configuration and GitHub
-repository secrets/variables are complete. PR #1's initial remote run failed during source hygiene and Dependency
-Review. Dependency Graph has since been enabled by the owner. A subsequent remote analysis, as reported by
-the owner, successfully imported Microsoft coverage but included PowerShell in its coverage denominator.
-The owner now reports a passing SonarQube Quality Gate with 1.2% new-code duplication. The assertion-helper
-refactor targets zero duplication and awaits a new remote analysis; local checks do not establish server metrics
-or complete workflow success. Required status-check configuration still awaits verification of actual names and the providing
-GitHub App. Phase 2.1 supplies meaningful
-functional tests for identifiers and message contracts. An empty suite still blocks with Microsoft Testing
-Platform exit 8. No bootstrap waiver, successful remote analysis, or release eligibility is implied by local tests.
+Local and staged-content validation are separate entry points described in the
+[development setup](development-setup.md). A successful local check does not establish remote workflow or gate success.
 
 ## Standards and lifecycle
 
-HM Engineering is authoritative, specifically the .NET Quality Standard sections 6-11, Repository Governance
-sections 9-12 and 16, and the Release & Deployment Standard's eligibility and One Build boundaries.
-Repository Governance sections 4 and 7 permit a single-developer approval policy; sections 9-12 permit
-Repository Secrets and Variables with least privilege. No explicit engineering requirement mandates a
-protected GitHub Environment or an additional manual approval for the owner's approved current model.
-The current ADR directory is empty. The standards define no universal numeric coverage percentage and no
-different numerical thresholds for PR new code, Main overall coverage, or release eligibility.
+The standards linked from [Contributing](../CONTRIBUTING.md#governing-references) are authoritative.
+This guide describes their repository implementation, not a replacement policy. Required PR/Main controls
+remain mandatory; there is no empty-suite waiver, guessed coverage threshold, or credentialed bypass.
 
 | Phase | Required execution |
 | --- | --- |
@@ -74,8 +60,7 @@ Every external action is pinned to a full commit verified against its official r
 | actions/dependency-review-action | v5.0.1 | `bbc44d14a204704ccc493733616cd1e93a0321ec` |
 | actions/upload-artifact | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
 
-The .NET scanner is pinned to `dotnet-sonarscanner` 11.3.0 in `.config/dotnet-tools.json`, matching the verified
-HM reference version and starting successfully with the selected SDK. Runtime roll-forward is allowed for
+The .NET scanner is pinned to `dotnet-sonarscanner` 11.3.0 in `.config/dotnet-tools.json`. Runtime roll-forward is allowed for
 the tool; the project's SDK policy remains unchanged. Tool restore is distinct from application dependency
 restore. No NuGet or Sonar cache is restored across jobs or PR trust boundaries.
 
@@ -85,51 +70,22 @@ restore. No NuGet or Sonar cache is restored across jobs or PR trust boundaries.
 `validate.ps1` retains its default local order and staged mode. `scripts/CiQuality.psm1` composes the two CI paths;
 the workflow does not duplicate restore, formatting, build, or test command logic.
 
-### Cross-platform source validation
+### Source validation and compiler enforcement
 
-PR #1 reached a Linux metadata lookup failure for the existing `.editorconfig`. PowerShell treats Linux
-dotfiles as hidden: `Test-Path` can succeed while `Get-Item -LiteralPath` without `-Force` cannot retrieve the item.
-Both working-tree hygiene and staged-content consistency now use `Get-Item -LiteralPath ... -Force` before
-checking reparse-point attributes. This preserves link rejection, strict UTF-8/BOM checks, Git line-ending policy,
-whitespace checks, and read-only behavior. [Microsoft documents that `-Force` includes hidden items and does
-not override security restrictions](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/get-item#-force).
-
-Git's NUL-delimited path list remains the source of inputs, including hidden directories and literal wildcard
-characters. Ordinal path deduplication and attribute dictionaries preserve case-distinct and Unicode-distinct
-Git names. Repository-root and test-result containment comparisons respect Windows versus Linux path casing.
-Native commands still use argument arrays, raw stdout bytes, separate stderr, and unchanged exit propagation.
-Hidden-only stale result directories remain blocking through forced enumeration. No workflow permissions,
-Dependency Review severity, or aggregate Quality Gate behavior are changed by this correction.
-
-`tests/PlatformQuality.Tests.ps1` runs alongside the existing regressions, without requiring an SDK. It covers
-hidden valid/invalid files, staged consistency, literal Unicode paths, independent Git attribute policies,
-case/Unicode-distinct index paths, hidden stale output, OS-specific containment, and actual native exit/byte capture.
-The Linux-only physical case-pair control runs on a case-sensitive filesystem; command mocks do not count as
-functional tests or coverage. Full local quality validation still executes all required infrastructure and functional tests.
-
-Targeted validation reproduced the original failure and passed the corrected checker plus platform regressions
-on a case-sensitive WSL Ubuntu 26.04 filesystem with portable PowerShell 7.7. The WSL image lacks ICU and the
-.NET SDK, so this probe used process-local invariant globalization and did not run the full .NET pipeline.
-Windows executes the complete local quality pipeline with coverage. This evidence does not replace the Ubuntu
-24.04 GitHub runner rerun or authenticated Sonar verification.
-
-Dependency Review returned Forbidden while Dependency Graph was disabled, as reported by the owner. The owner
-has enabled the graph. Success must be verified on the next remote run; no evidence currently requires broader
-workflow permissions, and none are added. The required aggregate continues to reject a failed or unavailable review.
+Source hygiene includes hidden files and literal Git paths on Windows and Linux. Metadata reads use
+`Get-Item -LiteralPath ... -Force`; Git names retain ordinal identity, while containment comparisons follow
+the host filesystem's path casing. Native output bytes, stderr, and exit codes remain distinct.
+See [local quality validation](development-setup.md#local-quality-validation) for hygiene rules and
+[tests and coverage](development-setup.md#tests-and-coverage) for platform regression controls.
 
 PR preparation occurs before scanner begin. The single scanner-aware build uses `--no-restore`,
 `--no-incremental`, `--disable-build-servers`, and `-p:TreatWarningsAsErrors=true`. The final property is deliberate:
-SonarScanner clears warnings-as-errors during its MSBuild integration. Review controls using the installed
-11.3 target demonstrated that an execution-time property assignment can overwrite the global property:
-the command-line argument alone is insufficient. `Directory.Build.targets` now restores the policy through
+SonarScanner clears warnings-as-errors during its MSBuild integration. An execution-time property assignment can overwrite the global property, so
+the command-line argument alone is insufficient. `Directory.Build.targets` restores the policy through
 `AfterTargets="OverrideRoslynCodeAnalysisProperties"` and asserts it before `CoreCompile`. It changes only
 `TreatWarningsAsErrors`; the `NU1901` exception and dependency policy remain intact. No extra production build
-is introduced. The scanner still configures analyzer rules through its quality profile; authenticated validation
-must confirm the complete expected compiler/.NET/Sonar rule set is active.
-
-Controlled checks passed with the HM target imported both before and after the actual scanner target.
-Separate temporary compiler and analyzer probes failed with exit 1 for `CS1030` and `CA1822`, respectively.
-These are property and standalone compiler controls, not a successful authenticated scanner-integrated build.
+is introduced. The scanner configures analyzer rules through its quality profile. When maintaining that profile
+or scanner integration, verify that the expected compiler/.NET/Sonar rules remain active in remote CI.
 
 Scanner end runs only after the required build, tests, and coverage report validation succeed. It is not run in
 a `finally` block to upload incomplete results after a failure. The scanner is configured to wait for its Quality
@@ -147,12 +103,6 @@ Repository Secrets provide no independent approval boundary before credential ac
 Examples, run from the repository root:
 
 ```powershell
-# Existing local behavior, without staging or Sonar configuration:
-pwsh -NoProfile -File ./scripts/validate.ps1 -CollectCoverage
-
-# Additional infrastructure regression tests only:
-pwsh -NoProfile -File ./tests/CiQuality.Tests.ps1
-
 # Check settings presence only, not authorization or repository trust assumptions:
 pwsh -NoProfile -File ./scripts/ci.ps1 -Phase PullRequest -CheckConfiguration
 ```
@@ -177,48 +127,13 @@ CI regressions additionally check sanitized scanner returns and output, PR/Main 
 single structured verification result. These checks run in the normal infrastructure suite; no SDK is required
 for the standalone diagnostic regressions.
 
-`tests/Support/Assertions.ps1` contains the shared condition and expected-failure assertions used by the CI,
-structured Sonar, platform, and diagnostic suites. Each script dot-sources it after initializing its own
-assertion counter and supplies its own diagnostic prefix. This removes PR #1's duplicated assertion blocks
-(`CiQuality.Tests.ps1` lines 19-35 and `SonarVerification.Tests.ps1` lines 22-38 in the analyzed revision).
-Fixtures, environment restoration, module mocks, and test scenarios remain within their original suites.
-Expected native exit codes still require an exact match; a missing failure or missing code cannot pass.
-Diagnostic regressions run the helper in two independent child processes to verify isolated counts/prefixes,
-caller-variable access, failed-assertion behavior, strict native-code checks, and information-only output.
-The reported PR Quality Gate has passed; the duplication refactor targets zero duplication and requires a
-new remote analysis to confirm its resulting repository-wide metrics. No duplication exclusions are added.
+`tests/Support/Assertions.ps1` supplies shared condition and expected-failure assertions. Suites retain
+independent counters, prefixes, fixtures, environment restoration, and command mocks. Expected native exit
+codes require an exact match. Diagnostic regressions verify isolation in separate child processes.
 
-The three reported complex functions now delegate focused work: submission metadata parsing, task-context
-verification and bounded polling; CI configuration, freshness, preparation and scanner arguments; test-result
-path validation, test arguments and Microsoft coverage report validation. Helpers remain module-private.
-The orchestration order, token lifetime, exact task/analysis correlation, blocking gate, coverage settings and
-failure policies are retained. No new logging framework, global preference change, or diagnostic suppression
-is introduced.
-
-The following maps all sixteen PR #1 maintainability findings to their source corrections. Locations refer
-to the original analyzed revision. Source corrections are locally validated; only a remote Sonar rerun can
-confirm issue closure and recompute the analyzer's cognitive-complexity scores.
-
-| Rule | Original file and line | Correction |
-| --- | --- | --- |
-| S3776 | `scripts/CiQuality.psm1:99` | `Complete-SonarAnalysis` delegates metadata, context checks and polling. |
-| S3776 | `scripts/CiQuality.psm1:171` | `Invoke-CiQuality` delegates configuration, freshness, preparation and scanner arguments. |
-| S3776 | `scripts/Quality.psm1:133` | `Invoke-QualityTests` delegates results, arguments and report validation. |
-| S8677 | `scripts/CiQuality.psm1:25` | Scanner banner uses the information stream. |
-| S8677 | `scripts/CiQuality.psm1:32` | Sanitized scanner log uses the information stream; the returned log stays on stream 1. |
-| S8677 | `scripts/CiQuality.psm1:226` | CI success diagnostic uses the information stream. |
-| S8677 | `scripts/Quality.psm1:69` | Native command banner uses the information stream. |
-| S8677 | `scripts/Quality.psm1:94` | SDK compatibility diagnostic uses the information stream. |
-| S8677 | `scripts/Quality.psm1:164` | Test artifact path diagnostic uses the information stream. |
-| S8677 | `scripts/Quality.psm1:167` | Test failure explanation uses the information stream; the original error is rethrown. |
-| S8677 | `scripts/Quality.psm1:181` | Coverage verification diagnostic uses the information stream. |
-| S8677 | `tests/PlatformQuality.Tests.ps1:45` | Assertion progress uses the information stream. |
-| S8677 | `tests/CiQuality.Tests.ps1:23` | Assertion progress uses the information stream. |
-| S8677 | `tests/LocalQuality.Tests.ps1:43` | Fixture assertion progress uses the information stream. |
-| S8677 | `tests/LocalQuality.Tests.ps1:72` | Consistency assertion progress uses the information stream. |
-| S8677 | `tests/SonarVerification.Tests.ps1:26` | Assertion progress uses the information stream. |
-
-Other top-level informational banners use the same convention to keep script diagnostics consistent.
+Module-private helpers separate submission metadata, context verification, bounded polling, CI preparation,
+and test/report validation. They preserve orchestration order, credential lifetime, correlation, and fail-fast
+behavior. See [development setup](development-setup.md#tests-and-coverage) for running infrastructure tests.
 
 ## Coverage and analysis configuration
 
@@ -241,11 +156,6 @@ These are separate quality signals:
 | Microsoft Code Coverage | Measures the production `Hm.Messaging.dll` during meaningful .NET unit tests and emits Microsoft XML. Test assemblies and generated `obj/` sources retain their existing collector exclusions. |
 | Infrastructure regression testing | The PowerShell suites execute mandatorily in local/PR validation and check hygiene, orchestration, configuration, and failure handling. Their execution is not measured by the .NET collector and does not count toward functional test minimums or production C# coverage. |
 
-The owner-reported remote result had 1,159 lines to cover: 45 production C# lines plus 1,114 PowerShell lines,
-with 44 covered lines (about 3.8%). Microsoft coverage import was successful; the denominator included code
-outside that collector's scope. The correction keeps PowerShell issue analysis and all infrastructure tests
-while removing only those scripts' .NET coverage obligations.
-
 Both PR and Main use the same scanner-begin configuration in `scripts/CiQuality.psm1`:
 
 | Property | Configured exclusions |
@@ -265,15 +175,14 @@ relative to the project base directory and allow `**` to match zero or more dire
 the scripts directly inside these roots. Configuration regressions exercise both real orchestration paths
 with controlled scanner calls and require identical, narrowly scoped settings.
 
-A new remote analysis must verify the corrected coverage denominator, continued PowerShell issue analysis,
-root-icon exclusion, and resulting Quality Gate. Local .NET coverage is not proof of the new server metrics.
-No Quality Gate threshold, security permission, issue suppression, collector setting, or regression suite is changed.
+For each remote analysis, verify the coverage scope/import, PowerShell issue analysis, root-icon exclusion,
+and resulting Quality Gate. Local .NET coverage does not establish server metrics or remote success.
 
-Actual new-code and Main coverage conditions belong to the externally governed SonarQube Quality Gate.
-The owner confirms configuration is complete; enforcement of the configured gate and new-code definition
-must still be verified remotely. Do not copy another HM project's thresholds or create a temporary passing gate.
-Future release eligibility requires the
-successful Main gate for the exact source commit, irrespective of earlier PR success.
+Actual new-code and Main coverage conditions belong to the configured SonarQube Quality Gate and new-code
+definition. Every applicable analysis must satisfy that gate; ongoing maintenance must preserve its enforcement
+and verify results for the analyzed commit. Do not copy another HM project's thresholds or create a temporary
+passing gate. Future release eligibility requires the successful Main gate for the exact source commit,
+irrespective of earlier PR success.
 
 ### Submission, task, and analysis correlation
 
@@ -306,28 +215,22 @@ bounded requests, and generic failure messages that do not expose credentials.
 - Server measurements: coverage conditions, when present in the analysis-scoped gate response, are recorded
   as returned. Absent conditions do not become a fabricated measurement or percentage.
 
-The inspected official APIs do not expose a typed, analysis-scoped sensor-import-success result. The measures
+The official APIs do not expose a typed, analysis-scoped sensor-import-success result. The measures
 `component` and `search_history` endpoints do not accept `analysisId`; latest project/branch/PR values could
 belong to another scan. They are therefore not used as proof for this analysis. The fallback follows the .NET
 coverage sensor's import diagnostics and is kept separate from structured gate verification. Missing/changed
 diagnostic wording or import warnings block until reviewed. No new coverage threshold is defined.
 
-## External configuration status and maintenance
+## Repository quality configuration
 
-The public SonarQube Cloud component search confirmed the existing `hm-messaging` project at
-[`holmesmojica-dev_hm-messaging-core`](https://sonarcloud.io/summary/new_code?id=holmesmojica-dev_hm-messaging-core)
-in organization `holmesmojica-dev` on the default instance. The external key's `-core` suffix is retained;
-it does not change the approved library/project/namespace identity. No credential or GitHub variable was
-read or configured. Supply the confirmed identifiers through variables rather than hard-coded scanner arguments.
-The owner confirms external SonarQube Cloud configuration is complete, and the repository secret and required
-repository variables below are configured. Configuration completion is distinct from successful authenticated
-execution: Microsoft coverage import and a passing PR Sonar gate are confirmed by the owner's remote reports.
-The current duplication refactor still requires a fresh remote analysis and gate; full workflow status and Main
-validation must be verified independently.
-No secret value was retrieved or changed during this validation; no secret value is required locally.
-No GitHub Environment or additional manual approval is required by the approved current model.
-This phase does not create a Sonar project or modify remote repository settings. The following are ongoing
-configuration responsibilities, not unfinished SonarQube setup tasks:
+External SonarQube Cloud configuration and the GitHub repository secret and required variables are configured.
+The project is [holmesmojica-dev_hm-messaging-core](https://sonarcloud.io/summary/new_code?id=holmesmojica-dev_hm-messaging-core)
+in organization `holmesmojica-dev`. The external key's suffix does not change the library/project/namespace
+identity. Values are supplied through repository variables rather than hard-coded scanner arguments.
+No GitHub Environment or additional manual approval is required under the approved single-developer model.
+Configuration alone does not demonstrate successful authenticated analysis; verify every run independently.
+
+Ongoing configuration responsibilities:
 
 1. Preserve the configured project identity, repository binding, permissions, region, and CI-based analysis
    settings. No project creation or key change is needed. A successful remote run must verify their operation together.
@@ -346,8 +249,8 @@ configuration responsibilities, not unfinished SonarQube setup tasks:
 
 | Variable / secret | Required value |
 | --- | --- |
-| `SONAR_ORGANIZATION` variable | `holmesmojica-dev` (confirmed by public component search). |
-| `SONAR_PROJECT_KEY` variable | `holmesmojica-dev_hm-messaging-core` (confirmed existing project). |
+| `SONAR_ORGANIZATION` variable | `holmesmojica-dev`. |
+| `SONAR_PROJECT_KEY` variable | `holmesmojica-dev_hm-messaging-core`. |
 | `SONAR_REGION` optional variable | Empty or `eu` for the default instance, `us` or `au` for the corresponding region. |
 | `SONAR_TOKEN` repository secret | The owner-configured project analysis credential. Never commit or paste its value into a workflow. |
 
@@ -355,8 +258,8 @@ The workflow supplies PR number, source branch, and base branch from GitHub even
 variables, rather than interpolating untrusted branch names into shell code. Main explicitly analyzes `main`.
 Missing Sonar or PR configuration is a blocking failure, not a reason to skip mandatory analysis.
 
-The PR #1 rerun must verify GitHub Dependency Review after the owner enabled Dependency Graph.
-Its failure or unavailability blocks the aggregate. No Dependency Review setting is modified automatically.
+GitHub Dependency Graph must be enabled for Dependency Review. Review failure or unavailability blocks
+the aggregate on PRs; the workflow does not modify repository settings automatically.
 
 ### Fork and Dependabot policy
 
@@ -374,10 +277,10 @@ does not establish trust; untrusted code must remain blocked from credentialed e
 
 ### Approved single-developer model and residual risk
 
-The owner confirms this is a public repository and the owner is currently the only authorized developer with
-write access. Repository Secrets and Repository Variables are explicitly approved for this model. Protected
-environments and additional manual approvals are not required. This is an approved governance choice, not a
-claim that repository-scoped credentials provide equivalent isolation to an independent approval boundary.
+The approved trust model is a public repository with the owner as the only authorized developer with write
+access. It uses Repository Secrets and Repository Variables; protected environments and additional manual
+approvals are not required. Repository-scoped credentials do not provide isolation equivalent to an
+independent approval boundary.
 
 Repository write access and trusted workflow code are the credential trust assumptions. Repository Secrets
 do not provide an independent approval boundary before access: write-capable code can reference the secret
@@ -394,7 +297,7 @@ cannot be eliminated by a check stored in the same PR-controlled repository.
 
 Reassess this security model before adding collaborators, write-enabled integrations, or untrusted automation.
 Evaluate the new executable-code and secret-access surface and adopt appropriate controls before granting
-access. No remote settings were changed and no secret value was requested, read, or written by this adjustment.
+access. Keep remote configuration changes under owner-controlled governance; never expose secret values in source or logs.
 
 ## Required Status Checks and Main eligibility
 
@@ -405,18 +308,17 @@ Workflow name: **Quality**. Stable job names:
 - **Build, Test and Analyze**
 - **Quality Gate**
 
-The intended required aggregate is **Quality Gate**, provided by GitHub Actions. It covers the applicable PR
+The required aggregate is **Quality Gate**, provided by GitHub Actions. It covers the applicable PR
 dependency review and the scanner-enforced Sonar gate, and it also exists on Main. Required status-check
-configuration remains pending until actual names and the providing GitHub App are verified through PR execution.
-Configure the existing Main
-ruleset only after confirming the actual check name and expected GitHub App from a real workflow run.
-Do not require a guessed Sonar application check name. Optional additional required checks must be confirmed
-in the same way. This phase does not modify protection or rulesets.
+maintenance must compare the Main ruleset with actual check names and the providing GitHub App from workflow
+runs, especially after job renaming or integration changes. Do not substitute a guessed Sonar application check
+name. Verify any additional required checks in the same way. The workflow does not modify protection or rulesets;
+this guide does not establish the current remote ruleset settings.
 
 For Main eligibility, future Delivery must examine the successful **Quality Gate** job of the **Quality** workflow
 triggered by `push` to `refs/heads/main` at the exact tagged source SHA. A PR check, submitted analysis,
 infrastructure-test pass, missing result, cancelled run, or empty-suite result cannot establish eligibility.
-There are no release artifacts or eligibility publication scripts in this phase.
+Delivery automation and eligibility publication scripts are unavailable.
 
 ## Artifacts and troubleshooting
 
@@ -441,13 +343,11 @@ diagnostics remains failed through the aggregate.
 | Submission/task/analysis mismatch or API denial | Inspect current metadata and token permissions through the owner-managed process. Do not reuse a previous gate or grant broad permissions to bypass the failure. |
 | Dependency Review unavailable | Enable/verify the required GitHub capability externally. It must not be silently skipped on PR. |
 
-Local checks can verify syntax, action pins, SDK/tool startup, orchestration, failure propagation, and report
-configuration. External SonarQube configuration and repository secrets/variables are complete according to the
-owner. The owner reports successful coverage import and a passing PR Sonar gate. The duplication refactor's
-server metrics, continued PowerShell analysis, actual status names, and complete workflow status require remote
-verification. Main analysis remains independently required.
+Local checks verify syntax, action pins, orchestration, failure propagation, and report configuration.
+They do not authenticate Sonar requests, establish current server metrics, or prove remote workflow success.
+Verify PR and Main independently; neither local fixtures nor a PR gate substitute for the exact Main result.
 
-## Official references and pending validation
+## Official references
 
 - [GitHub repository secrets and workflow bindings](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets).
 - [GitHub secure use reference](https://docs.github.com/en/actions/reference/security/secure-use).
@@ -457,10 +357,12 @@ verification. Main analysis remains independently required.
 - [Sonar PR source-checkout prerequisites](https://docs.sonarsource.com/sonarqube-cloud/analyzing-source-code/pull-request-analysis.md).
 - [Live API definitions](https://sonarcloud.io/api/webservices/list) for `api/ce/task`, `api/qualitygates/project_status`, and the measures endpoints.
 
-Pending remote verification on the corrected PR #1 rerun: confirm the existing repository credential
-bindings, execute CI and authenticated PR analysis, and verify the actual status-check names before configuring
-required checks. Verify metadata/CE/gate correlation, real production coverage import,
-token permissions, and full scanner-integrated compiler/analyzer enforcement. An empty functional suite
-continues to block at exit 8. Applicable regression contracts and controlled responses/property
-probes remain infrastructure checks, not remote results; obsolete environment-protection fixtures are removed.
-Main analysis and its independent Quality Gate must be verified after merge; a PR result cannot substitute for it.
+## Remote verification
+
+For a PR run, inspect credential bindings, Dependency Review, scanner-integrated compiler/analyzer enforcement,
+production coverage import, submission/CE/analysis correlation, and the blocking Quality Gate. Confirm actual
+status-check names and the providing GitHub App against the ruleset. A missing or empty functional suite
+blocks at exit 8. Verify Main analysis and its independent gate after merge; a PR result cannot substitute.
+
+This guide describes required checks rather than recording past run results. Local validation does not
+claim authenticated SonarQube analysis, remote workflow success, or current server coverage/duplication metrics.

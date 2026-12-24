@@ -11,7 +11,7 @@ namespace Hm.Messaging;
 /// Provider identities are checked later when IMessaging is resolved; at least one provider is required.
 /// Only one Core registration is permitted per service collection. Providers must be registered as
 /// thread-safe singletons through native DI. Discovery is available; both SendAsync overloads currently
-/// throw NotSupportedException until the orchestration milestone.</remarks>
+/// throw <see cref="NotSupportedException" /> until sending orchestration is implemented.</remarks>
 public static class MessagingServiceCollectionExtensions
 {
     /// <summary>Registers Core with a fixed concurrency limit of one and no configuration subscription.</summary>
@@ -87,7 +87,8 @@ public static class MessagingServiceCollectionExtensions
     /// resolution, the monitor subscribes and validates the current value as a fresh, silent baseline before
     /// publishing its scheduler. Valid or normalized baseline values initialize the effective limit without
     /// callback or replay of earlier changes. An invalid baseline throws OptionsValidationException and releases
-    /// the subscription. The consumer may correct configuration and retry resolution; no application termination
+    /// the subscription. The supplied configuration remains consumer-owned and is never disposed by Core.
+    /// The consumer may correct configuration and retry resolution; no application termination
     /// is requested by Core.</para>
     /// <para>After initialization, each reload reads under synchronization and ignores unchanged raw values.
     /// Runtime invalid or removed values retain the last valid effective concurrency limit and report
@@ -95,7 +96,7 @@ public static class MessagingServiceCollectionExtensions
     /// Core never rewrites configuration and cannot repair source-level reload failures.</para>
     /// <para>State is applied before FIFO callbacks, which run one at a time outside internal locks.
     /// A blocked callback does not hold Core locks, but synchronous source notification chains can still delay
-    /// delivery of later reloads. This has been verified with Microsoft's JSON file provider: keep callbacks brief.
+    /// delivery of later reloads, including with Microsoft's JSON file provider. Keep callbacks brief.
     /// Core cannot apply changes the source has not delivered. Consumer exceptions are wrapped as above
     /// and propagated on the reload/drain context; pending notices are discarded without rollback or retries.
     /// Later changes can still be processed. Configuration infrastructure may wrap the propagated exception.
