@@ -29,7 +29,7 @@ namespace Hm.Messaging;
 /// {
 ///     public static MessageRequest[] Address(IMessagePayload payload)
 ///     {
-///         var provider = ProviderId.Create(); // Retain for future registration/addressing.
+///         var provider = ProviderId.Create(); // Retain for registration/addressing.
 ///         var transport = TransportId.Create("org.example.transports.primary");
 ///         return [MessageRequest.Create(payload),
 ///             MessageRequest.Create(payload, provider),

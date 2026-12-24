@@ -21,6 +21,13 @@ providers, and logging. Preserve immutable contracts and explicit invariants. Us
 Microsoft Testing Platform infrastructure. Public XML documentation and consumer documentation are in English.
 Reference repositories and the Master Document are read-only.
 
+## Documentation conventions
+
+Follow [CONTRIBUTING.md](CONTRIBUTING.md) for documentation responsibilities. Keep the README
+consumer-oriented and free of implementation history. Separate development setup and local validation
+from CI and SonarQube documentation in their respective guides. Keep public XML documentation accurate,
+consistent with the implemented API, and explicit about consumer responsibilities and unavailable behavior.
+
 ## Validation and operations
 
 Select implementation-stage checks by impact under the AI-assisted development standard. Relevant entry points:

@@ -8,7 +8,9 @@ namespace Hm.Messaging;
 /// <para>Globally invalid requests or critical failures that prevent safe continuation will instead require
 /// throwing this exception. Consumer-requested cancellation remains <see cref="OperationCanceledException" />,
 /// without wrapping. Object construction and configuration retain their applicable standard argument or
-/// configuration exceptions. No sending, catching, or cancellation orchestration is implemented here.</para>
+/// configuration exceptions. A consumer configuration-result callback failure is wrapped with
+/// <see cref="CoreErrorCodeCatalog.UnexpectedFailure" /> and its original inner exception.
+/// No sending, catching, or cancellation orchestration is implemented by this type.</para>
 /// </remarks>
 /// <example>
 /// <code>
