@@ -16,9 +16,9 @@ public sealed class ConfigurationConcurrencyTests
         (ServiceProvider container, SendScheduler state) = config.Resolve(result =>
         {
             Assert.Equal(1, ++active);
-            Assert.Equal(result.EffectiveValue, scheduler!.Limit);
-            reports.Add(result.EffectiveValue);
-            if (result.EffectiveValue == 20) { config.Change("7"); }
+            Assert.Equal(result.EffectiveValue, scheduler!.Limit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            reports.Add(int.Parse(result.EffectiveValue, System.Globalization.CultureInfo.InvariantCulture));
+            if (result.EffectiveValue == "20") { config.Change("7"); }
             active--;
         });
         scheduler = state;
@@ -43,8 +43,8 @@ public sealed class ConfigurationConcurrencyTests
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         (ServiceProvider container, SendScheduler scheduler) = config.Resolve(result =>
         {
-            reports.Add(result.EffectiveValue);
-            if (result.EffectiveValue != 11) { return; }
+            reports.Add(int.Parse(result.EffectiveValue, System.Globalization.CultureInfo.InvariantCulture));
+            if (result.EffectiveValue != "11") { return; }
             entered.SetResult();
             if (!release.Wait(TimeSpan.FromSeconds(10), cancellation)) { throw new TimeoutException("Test did not release callback."); }
             if (fail) { throw original; }
@@ -96,7 +96,7 @@ public sealed class ConfigurationConcurrencyTests
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         (ServiceProvider container, SendScheduler scheduler) = config.Resolve(result =>
         {
-            reports.Add(result.EffectiveValue);
+            reports.Add(int.Parse(result.EffectiveValue, System.Globalization.CultureInfo.InvariantCulture));
             entered.SetResult();
             if (!release.Wait(TimeSpan.FromSeconds(10), cancellation)) { throw new TimeoutException("Test did not release callback."); }
             if (fail) { throw new InvalidOperationException("Callback failed after disposal."); }

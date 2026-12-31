@@ -33,10 +33,10 @@ public sealed class DynamicConfigurationTests
 
             ConfigurationChangeResult report = Assert.Single(reports);
             Assert.Equal(ConfigurationFixture.Key, report.OptionPath);
-            Assert.Equal(previous, report.PreviousValue);
+            Assert.Equal(previous.ToString(System.Globalization.CultureInfo.InvariantCulture), report.PreviousValue);
             Assert.Equal(requested, report.RequestedValue);
             Assert.Equal(status, report.Status);
-            Assert.Equal(effective, report.EffectiveValue);
+            Assert.Equal(effective.ToString(System.Globalization.CultureInfo.InvariantCulture), report.EffectiveValue);
             Assert.Equal(effective, scheduler.Limit);
             if (status != ConfigurationChangeStatus.Accepted) { Assert.False(string.IsNullOrWhiteSpace(report.Reason)); }
             Assert.Equal(requested, config.Root[ConfigurationFixture.Key]);
@@ -62,7 +62,7 @@ public sealed class DynamicConfigurationTests
             config.Change("7");
 
             Assert.Equal(["-5", "-2", null, "20", "7"], reports.Select(report => report.RequestedValue));
-            Assert.Equal([10, 10, 10, 20, 7], reports.Select(report => report.EffectiveValue));
+            Assert.Equal(["10", "10", "10", "20", "7"], reports.Select(report => report.EffectiveValue));
             Assert.Equal(7, scheduler.Limit);
         }
     }
@@ -73,7 +73,7 @@ public sealed class DynamicConfigurationTests
         using var config = new ConfigurationFixture("10", "App:Messaging:MaxConcurrentSends");
         var reports = new List<ConfigurationChangeResult>();
         var services = new ServiceCollection();
-        _ = services.AddHmMessaging(config.Root.GetSection("App:Messaging"), reports.Add).AddMessagingExample();
+        _ = services.AddHmMessaging(config.Root.GetSection("App:Messaging"), reports.AddRange).AddMessagingExample();
         using ServiceProvider container = services.BuildServiceProvider();
         _ = container.GetRequiredService<IMessaging>();
 
@@ -97,7 +97,7 @@ public sealed class DynamicConfigurationTests
         using var config = new ConfigurationFixture();
         var reports = new List<ConfigurationChangeResult>();
         var services = new ServiceCollection();
-        _ = services.AddHmMessaging(config.Root, reports.Add).AddMessagingExample();
+        _ = services.AddHmMessaging(config.Root, reports.AddRange).AddMessagingExample();
         config.Change(current);
         using ServiceProvider container = services.BuildServiceProvider();
 
@@ -107,8 +107,8 @@ public sealed class DynamicConfigurationTests
         Assert.Empty(reports);
         config.Change("7");
         ConfigurationChangeResult report = Assert.Single(reports);
-        Assert.Equal(expectedLimit, report.PreviousValue);
-        Assert.Equal(7, report.EffectiveValue);
+        Assert.Equal(expectedLimit.ToString(System.Globalization.CultureInfo.InvariantCulture), report.PreviousValue);
+        Assert.Equal(7.ToString(System.Globalization.CultureInfo.InvariantCulture), report.EffectiveValue);
     }
 
     [Fact]

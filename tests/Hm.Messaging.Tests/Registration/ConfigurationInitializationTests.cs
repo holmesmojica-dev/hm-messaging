@@ -20,7 +20,7 @@ public sealed class ConfigurationInitializationTests
         var tracked = new TrackingConfiguration(fixture.Root);
         var reports = new List<ConfigurationChangeResult>();
         var services = new ServiceCollection();
-        _ = services.AddHmMessaging(tracked, reports.Add).AddMessagingExample();
+        _ = services.AddHmMessaging(tracked, reports.AddRange).AddMessagingExample();
         using ServiceProvider container = services.BuildServiceProvider();
         fixture.Change(invalid);
 
@@ -48,7 +48,7 @@ public sealed class ConfigurationInitializationTests
         fixture.Change("20");
         fixture.Change("7");
         ConfigurationChangeResult report = Assert.Single(reports);
-        Assert.Equal(20, report.PreviousValue);
+        Assert.Equal(20.ToString(System.Globalization.CultureInfo.InvariantCulture), report.PreviousValue);
         Assert.Equal(7, scheduler.Limit);
         Assert.Equal(1, tracked.ActiveSubscriptions);
         container.Dispose();
@@ -62,7 +62,7 @@ public sealed class ConfigurationInitializationTests
         var tracked = new TrackingConfiguration(fixture.Root);
         var reports = new List<ConfigurationChangeResult>();
         var services = new ServiceCollection();
-        _ = services.AddHmMessaging(tracked, reports.Add).AddMessagingExample();
+        _ = services.AddHmMessaging(tracked, reports.AddRange).AddMessagingExample();
         tracked.OnSubscribe = () => fixture.Change("50");
         tracked.BeforeRead = () => Assert.Equal(1, tracked.ActiveSubscriptions);
         using ServiceProvider container = services.BuildServiceProvider();
@@ -74,7 +74,7 @@ public sealed class ConfigurationInitializationTests
         Assert.Equal(1, tracked.ActiveSubscriptions);
         tracked.BeforeRead = null;
         fixture.Change("7");
-        Assert.Equal(32, Assert.Single(reports).PreviousValue);
+        Assert.Equal("32", Assert.Single(reports).PreviousValue);
     }
 
     [Fact]
@@ -83,7 +83,7 @@ public sealed class ConfigurationInitializationTests
         using var fixture = new ConfigurationFixture("50");
         var reports = new List<ConfigurationChangeResult>();
         var services = new ServiceCollection();
-        _ = services.AddHmMessaging(fixture.Root, reports.Add).AddMessagingExample();
+        _ = services.AddHmMessaging(fixture.Root, reports.AddRange).AddMessagingExample();
         Assert.Null(Assert.Single(reports).PreviousValue);
         fixture.Change("0");
         using ServiceProvider container = services.BuildServiceProvider();
@@ -93,7 +93,7 @@ public sealed class ConfigurationInitializationTests
         _ = Assert.Single(reports);
         Assert.Equal(1, container.GetRequiredService<SendScheduler>().Limit);
         fixture.Change("10");
-        Assert.Equal(1, reports[1].PreviousValue);
+        Assert.Equal("1", reports[1].PreviousValue);
         Assert.Equal(2, reports.Count);
     }
 }

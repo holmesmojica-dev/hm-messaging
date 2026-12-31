@@ -14,7 +14,7 @@ namespace Hm.Messaging;
 /// throw <see cref="NotSupportedException" /> until sending orchestration is implemented.</remarks>
 public static class MessagingServiceCollectionExtensions
 {
-    /// <summary>Registers Core with a fixed concurrency limit of one and no configuration subscription.</summary>
+    /// <summary>Registers Core with a fixed concurrency limit of one, RoundRobin admission, and no configuration subscription.</summary>
     /// <param name="services">The native collection to configure.</param>
     /// <returns>A builder exposing the same collection for fluent provider registration.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="services" /> is null.</exception>
@@ -31,7 +31,7 @@ public static class MessagingServiceCollectionExtensions
     public static IMessagingBuilder AddHmMessaging(this IServiceCollection services)
     {
         EnsureUnregistered(services);
-        return Register(services, 1);
+        return Register(services, 1, SchedulingStrategy.RoundRobin);
     }
 
     /// <summary>Registers Core using a normalized copy of fixed consumer options.</summary>
@@ -40,9 +40,9 @@ public static class MessagingServiceCollectionExtensions
     /// <returns>A fluent builder; later mutations of the supplied options object have no effect on Core.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="services" /> or <paramref name="configureOptions" /> is null.</exception>
     /// <exception cref="InvalidOperationException">IMessaging is already registered.</exception>
-    /// <exception cref="OptionsValidationException">The requested concurrency limit is negative.</exception>
+    /// <exception cref="OptionsValidationException">The requested concurrency limit is negative or the scheduling strategy is undefined.</exception>
     /// <remarks>Zero normalizes to one; values above 32 normalize to 32. The default is one if the action
-    /// does not assign a value. No configuration is monitored. Exceptions raised by the action propagate
+    /// does not assign a value. RoundRobin is the default strategy; undefined enum values are rejected. No configuration is monitored. Exceptions raised by the action propagate
     /// unchanged, and Core adds no service descriptors if configuration fails.</remarks>
     /// <example>
     /// <code>
@@ -61,40 +61,49 @@ public static class MessagingServiceCollectionExtensions
         configureOptions(options);
         (_, int value, _) = MessagingConfiguration.InitialValue(
             options.MaxConcurrentSends.ToString(CultureInfo.InvariantCulture), MessagingConfiguration.Key);
-        return Register(services, value);
+        return Register(services, value, MessagingConfiguration.ValidateStrategy(options.SchedulingStrategy));
     }
 
     /// <summary>Registers Core with initial validation and optional dynamic configuration result notifications.</summary>
     /// <param name="services">The native collection to configure.</param>
-    /// <param name="configuration">Any configuration root or section containing MaxConcurrentSends.
+    /// <param name="configuration">Any configuration root or section containing MaxConcurrentSends and an optional SchedulingStrategy.
     /// Dynamic changes require the source to emit reload notifications.</param>
-    /// <param name="onConfigurationChangeResult">An optional consumer callback for registration-time normalization
-    /// and raw-value changes observed after singleton initialization. Initialization itself is silent.
+    /// <param name="onConfigurationChangeResult">An optional consumer callback receiving an immutable list of immutable results once per observed reload
+    /// with changed raw values. Only changed properties are included. Initial registration normalization
+    /// sends a single-result list; singleton initialization is silent.
     /// Null disables notifications, not monitoring.</param>
     /// <returns>A fluent builder using the same collection; its dynamic monitor is owned and disposed by DI.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="services" /> or <paramref name="configuration" /> is null.</exception>
     /// <exception cref="InvalidOperationException">IMessaging is already registered.</exception>
     /// <exception cref="OptionsValidationException">The registration-time value is missing, null, blank,
     /// nonconvertible, outside the signed integer range, or negative. No callback or partial Core registration
-    /// occurs.</exception>
+    /// occurs. A supplied strategy must be a case-insensitive RoundRobin or Sequential name, not numeric text
+    /// or a null value whose key is exposed by the configuration provider.</exception>
     /// <exception cref="MessagingException">The initial normalization callback throws. The code is
     /// <see cref="CoreErrorCodeCatalog.UnexpectedFailure" /> and InnerException preserves the original cause.</exception>
     /// <remarks>
-    /// <para>Only MaxConcurrentSends is read, relative to the supplied configuration. Zero normalizes to one;
+    /// <para>MaxConcurrentSends and SchedulingStrategy are read relative to the supplied configuration. Zero normalizes to one;
     /// positive integers above 32 normalize to 32. Initial valid values are silent. Initial normalization
-    /// is reported before registering services with PreviousValue null. Missing configuration never uses a default.</para>
+    /// is reported before registering services with PreviousValue null. Missing concurrency never uses a default.
+    /// Missing initial strategy uses RoundRobin; a provider-visible strategy key with a null value is invalid.
+    /// Presence is determined through IConfiguration.GetChildren when the value is null. A provider that hides
+    /// the key and returns null cannot be distinguished from an absent property through this abstraction.</para>
     /// <para>Registration and singleton initialization are separate validation boundaries. On first IMessaging
-    /// resolution, the monitor subscribes and validates the current value as a fresh, silent baseline before
+    /// resolution, the monitor subscribes and validates current values as a fresh, silent baseline before
     /// publishing its scheduler. Valid or normalized baseline values initialize the effective limit without
-    /// callback or replay of earlier changes. An invalid baseline throws OptionsValidationException and releases
+    /// callback or replay of earlier changes. A reload racing baseline reads requires a fresh baseline. An invalid baseline throws OptionsValidationException and releases
     /// the subscription. The supplied configuration remains consumer-owned and is never disposed by Core.
     /// The consumer may correct configuration and retry resolution; no application termination
     /// is requested by Core.</para>
-    /// <para>After initialization, each reload reads under synchronization and ignores unchanged raw values.
-    /// Runtime invalid or removed values retain the last valid effective concurrency limit and report
-    /// rejection; later valid values recover normally. Unlike invalid initialization, rejection does not throw an options validation exception.
+    /// <para>After initialization, each reload reads configuration outside internal locks and compares raw values
+    /// before conversion. Unchanged properties are ignored. Each changed property is validated independently;
+    /// invalid or removed runtime properties retain their last valid effective values and report rejection,
+    /// while other valid changes still apply. An initially absent strategy is monitored for later introduction.
+    /// Effective changes are adopted atomically through one synchronized scheduler update; unchanged effective
+    /// state causes no scheduler update. Notifications use invariant text while internal configuration remains typed.
+    /// EffectiveValue records adoption, not completion of an ongoing strategy transition; later valid values recover normally. Unlike invalid initialization, rejection does not throw an options validation exception.
     /// Core never rewrites configuration and cannot repair source-level reload failures.</para>
-    /// <para>State is applied before FIFO callbacks, which run one at a time outside internal locks.
+    /// <para>State is applied before grouped FIFO callbacks, which run one at a time outside internal locks.
     /// A blocked callback does not hold Core locks, but synchronous source notification chains can still delay
     /// delivery of later reloads, including with Microsoft's JSON file provider. Keep callbacks brief.
     /// Core cannot apply changes the source has not delivered. Consumer exceptions are wrapped as above
@@ -102,8 +111,8 @@ public static class MessagingServiceCollectionExtensions
     /// Later changes can still be processed. Configuration infrastructure may wrap the propagated exception.
     /// Consumers must handle their own callback exceptions; a catch around registration does not catch later failures.</para>
     /// <para>Disposal unsubscribes and discards pending notices without waiting for a callback already claimed
-    /// for execution, which may finish afterwards. No later callbacks or limit updates are admitted. Internal scheduling supports Round Robin
-    /// admission and per-call cancellation; public send orchestration and provider routing remain deferred.</para>
+    /// for execution, which may finish afterwards. No later callbacks or configuration updates are admitted. Internal scheduling supports RoundRobin and Sequential
+    /// admission, dynamic strategy transitions, and per-call cancellation; public send orchestration and provider routing remain deferred.</para>
     /// </remarks>
     /// <example>
     /// <code>
@@ -118,13 +127,19 @@ public static class MessagingServiceCollectionExtensions
     ///     public static IMessagingBuilder Configure(IServiceCollection services, IConfiguration configuration)
     ///     {
     ///         return services.AddHmMessaging(configuration.GetSection("Application:Messaging"),
-    ///             result => Console.WriteLine($"{result.OptionPath}: {result.Status}, effective {result.EffectiveValue}"));
+    ///             results =>
+    ///             {
+    ///                 foreach (ConfigurationChangeResult result in results)
+    ///                 {
+    ///                     Console.WriteLine($"{result.OptionPath}: {result.Status}, effective {result.EffectiveValue}");
+    ///                 }
+    ///             });
     ///     }
     /// }
     /// </code>
     /// </example>
     public static IMessagingBuilder AddHmMessaging(this IServiceCollection services, IConfiguration configuration,
-        Action<ConfigurationChangeResult>? onConfigurationChangeResult = null)
+        Action<IReadOnlyList<ConfigurationChangeResult>>? onConfigurationChangeResult = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
@@ -132,12 +147,16 @@ public static class MessagingServiceCollectionExtensions
         string? requested = configuration[MessagingConfiguration.Key];
         string path = MessagingConfiguration.OptionPath(configuration);
         (ConfigurationChangeStatus status, int value, string? reason) = MessagingConfiguration.InitialValue(requested, path);
+        string? requestedStrategy = configuration[MessagingConfiguration.StrategyKey];
+        bool strategyPresent = requestedStrategy is not null || MessagingConfiguration.HasStrategy(configuration);
+        SchedulingStrategy strategy = MessagingConfiguration.InitialStrategy(requestedStrategy, strategyPresent,
+            MessagingConfiguration.OptionPath(configuration, MessagingConfiguration.StrategyKey));
         if (status == ConfigurationChangeStatus.Normalized && onConfigurationChangeResult is not null)
         {
             MessagingConfiguration.Notify(onConfigurationChangeResult,
-                new ConfigurationChangeResult(path, null, requested, value, status, reason));
+                Array.AsReadOnly([new ConfigurationChangeResult(path, null, requested, MessagingConfiguration.Text(value), status, reason)]));
         }
-        return Register(services, value, configuration, onConfigurationChangeResult);
+        return Register(services, value, strategy, configuration, onConfigurationChangeResult);
     }
 
     private static void EnsureUnregistered(IServiceCollection services)
@@ -149,13 +168,13 @@ public static class MessagingServiceCollectionExtensions
         }
     }
 
-    private static MessagingBuilder Register(IServiceCollection services, int initialValue,
-        IConfiguration? configuration = null, Action<ConfigurationChangeResult>? callback = null)
+    private static MessagingBuilder Register(IServiceCollection services, int initialValue, SchedulingStrategy strategy,
+        IConfiguration? configuration = null, Action<IReadOnlyList<ConfigurationChangeResult>>? callback = null)
     {
         EnsureUnregistered(services);
         if (configuration is null)
         {
-            _ = services.AddSingleton(_ => new SendScheduler(initialValue));
+            _ = services.AddSingleton(_ => new SendScheduler(initialValue, strategy));
         }
         else
         {

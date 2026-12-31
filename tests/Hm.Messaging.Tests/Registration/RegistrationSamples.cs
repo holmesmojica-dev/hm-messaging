@@ -43,11 +43,12 @@ internal static class TestProviderExtensions
 internal sealed class ConfigurationFixture : IDisposable
 {
     internal const string Key = nameof(MessagingOptions.MaxConcurrentSends);
+    private readonly ConcurrentConfigurationProvider provider;
     internal IConfigurationRoot Root { get; }
 
     internal ConfigurationFixture(string? initial = "10", string key = Key)
     {
-        var provider = new ConcurrentConfigurationProvider();
+        provider = new ConcurrentConfigurationProvider();
         provider.Set(key, initial);
         Root = new ConfigurationRoot([provider]);
     }
@@ -58,10 +59,16 @@ internal sealed class ConfigurationFixture : IDisposable
         Root.Reload();
     }
 
+    internal void Remove(string key)
+    {
+        provider.Remove(key);
+        Root.Reload();
+    }
+
     internal (ServiceProvider Services, SendScheduler Scheduler) Resolve(Action<ConfigurationChangeResult>? callback = null)
     {
         var services = new ServiceCollection();
-        _ = services.AddHmMessaging(Root, callback).AddMessagingExample();
+        _ = services.AddHmMessaging(Root, callback is null ? null : results => callback(results.Single())).AddMessagingExample();
         ServiceProvider container = services.BuildServiceProvider();
         _ = container.GetRequiredService<IMessaging>();
         return (container, container.GetRequiredService<SendScheduler>());
@@ -74,6 +81,8 @@ internal sealed class ConfigurationFixture : IDisposable
 
     private sealed class ConcurrentConfigurationProvider : ConfigurationProvider
     {
+        internal void Remove(string key) { _ = Data.Remove(key); }
+
         internal ConcurrentConfigurationProvider()
         {
             Data = new ConcurrentDictionary<string, string?>(StringComparer.OrdinalIgnoreCase);

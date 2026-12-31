@@ -15,7 +15,7 @@ public sealed class SchedulerConfigurationTests
         using (container)
         {
             var work = new Work(2);
-            Task<IReadOnlyList<int>> call = scheduler.ScheduleAsync(work.Operations, Token);
+            Task<IReadOnlyList<OperationOutcome<int>>> call = scheduler.ScheduleAsync(work.Operations, Token);
             Assert.Equal(0, await work.Started());
             configuration.Change("invalid");
             configuration.Change("invalid");
@@ -43,7 +43,7 @@ public sealed class SchedulerConfigurationTests
     {
         var scheduler = new SendScheduler(5);
         var work = new Work(11);
-        Task<IReadOnlyList<int>> call = scheduler.ScheduleAsync(work.Operations, Token);
+        Task<IReadOnlyList<OperationOutcome<int>>> call = scheduler.ScheduleAsync(work.Operations, Token);
         Assert.Equal(5, scheduler.OccupiedCount);
         for (int index = 0; index < 5; index++) { _ = await work.Started(); }
         scheduler.UpdateLimit(10);
@@ -59,10 +59,10 @@ public sealed class SchedulerConfigurationTests
     {
         var scheduler = new SendScheduler(15);
         var active = new Work(15);
-        Task<IReadOnlyList<int>>[] calls = [.. active.Operations.Select(operation => scheduler.ScheduleAsync([operation], Token))];
+        Task<IReadOnlyList<OperationOutcome<int>>>[] calls = [.. active.Operations.Select(operation => scheduler.ScheduleAsync([operation], Token))];
         for (int index = 0; index < 15; index++) { _ = await active.Started(); }
         var pending = new Work(2);
-        Task<IReadOnlyList<int>> next = scheduler.ScheduleAsync(pending.Operations, Token);
+        Task<IReadOnlyList<OperationOutcome<int>>> next = scheduler.ScheduleAsync(pending.Operations, Token);
         scheduler.UpdateLimit(10);
         for (int index = 0; index < 5; index++) { active.Release(index); }
         await Wait(Task.WhenAll(calls.Take(5)));
@@ -84,7 +84,7 @@ public sealed class SchedulerConfigurationTests
         using (var cancellation = new CancellationTokenSource())
         {
             var work = new Work(12);
-            Task<IReadOnlyList<int>> call = scheduler.ScheduleAsync(work.Operations, cancellation.Token);
+            Task<IReadOnlyList<OperationOutcome<int>>> call = scheduler.ScheduleAsync(work.Operations, cancellation.Token);
             for (int index = 0; index < 3; index++) { _ = await work.Started(); }
             var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var a = Task.Run(async () => { await start.Task; configuration.Change("2"); }, Token);
@@ -101,7 +101,7 @@ public sealed class SchedulerConfigurationTests
             Assert.Equal(retained, scheduler.Limit);
             configuration.Change("3");
             var probe = new Work(4);
-            Task<IReadOnlyList<int>> recovered = scheduler.ScheduleAsync(probe.Operations, Token);
+            Task<IReadOnlyList<OperationOutcome<int>>> recovered = scheduler.ScheduleAsync(probe.Operations, Token);
             for (int index = 0; index < 3; index++) { _ = await probe.Started(); }
             Assert.Equal(3, scheduler.OccupiedCount);
             probe.ReleaseAll();

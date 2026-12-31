@@ -18,7 +18,9 @@ namespace Hm.Messaging;
 /// send limit across calls in one DI instance: default one, configurable from one through 32, not a distributed
 /// limit. Round Robin assigns free slots per call, requeues calls with pending work, and admits new calls at
 /// the end. Each operation releases its own slot exactly once. Fairness ensures opportunities for progress,
-/// not delivery ordering, maximum latency, or provider-specific locking. Internal Round Robin scheduling is implemented; its connection to public sending remains deferred.</para>
+/// not delivery ordering, maximum latency, or provider-specific locking. Internal scheduling implements RoundRobin and Sequential; its connection to public sending remains deferred.
+/// Sequential selects calls in original arrival order, allowing concurrency within only the selected call.
+/// Runtime strategy transitions preserve active work and use the same capacity pool.</para>
 /// <para>Future public cancellation removes that call's pending operations and signals its active providers. Await actual
 /// termination of those active operations before propagating an unwrapped OperationCanceledException, without
 /// a partial aggregate. Active operations retain their slots until termination. Independent calls continue
@@ -109,6 +111,8 @@ public interface IMessaging
     /// <returns>A non-null read-only collection of immutable descriptors exposing only instance, channel,
     /// and transport identifiers; no provider instances, implementation types, credentials, or configuration.</returns>
     /// <remarks>Consumers filter with LINQ using exact identifiers. Logical transport identity includes its
-    /// channel. The registered singleton implements this single parameterless discovery contract.</remarks>
+    /// channel. The registered singleton implements this single parameterless discovery contract.
+    /// Use <see cref="MessagingDiscoveryExtensions" /> for synchronous instance/channel/transport queries;
+    /// transport-only filtering deliberately matches values across channels.</remarks>
     IReadOnlyList<ProviderInfo> GetProviders();
 }

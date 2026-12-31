@@ -113,7 +113,7 @@ public sealed class InitialConfigurationTests
         _ = services.AddHmMessaging(config.Root.GetSection("Application:Messaging"), result =>
         {
             Assert.Empty(services);
-            report = result;
+            report = Assert.Single(result);
         }).AddMessagingExample();
         using ServiceProvider container = services.BuildServiceProvider();
         _ = container.GetRequiredService<IMessaging>();
@@ -122,7 +122,7 @@ public sealed class InitialConfigurationTests
         Assert.Equal("Application:Messaging:MaxConcurrentSends", report.OptionPath);
         Assert.Null(report.PreviousValue);
         Assert.Equal(requested, report.RequestedValue);
-        Assert.Equal(effective, report.EffectiveValue);
+        Assert.Equal(effective.ToString(System.Globalization.CultureInfo.InvariantCulture), report.EffectiveValue);
         Assert.Equal(ConfigurationChangeStatus.Normalized, report.Status);
         Assert.False(string.IsNullOrWhiteSpace(report.Reason));
         Assert.All(typeof(ConfigurationChangeResult).GetProperties(), property => Assert.False(property.CanWrite));
