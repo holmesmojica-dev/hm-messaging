@@ -148,7 +148,8 @@ Core registration and callbacks, even when another initial property would normal
 An explicitly configured null strategy is also invalid when the provider exposes its key, as .NET 10's
 in-memory and JSON providers do. Core distinguishes that visible key from an absent property through
 IConfiguration child sections. If a provider hides the key and returns null, the abstraction cannot distinguish
-that value from absence, so the initial default applies. Runtime removal still retains the last valid strategy.
+that value from absence, so the initial default applies. At runtime, introducing a visible null key after initial
+absence reports Rejected and preserves the last valid strategy. Removal also preserves that strategy.
 
 ```json
 {
@@ -228,11 +229,13 @@ effective concurrency limit; it does not throw `OptionsValidationException`. Con
 and handle these boundaries.
 
 Each reload reads both properties outside internal locks and compares their raw text ordinally under
-synchronization, including invalid or missing values. Identical raw values cause no conversion, validation,
+synchronization, including invalid or missing values. Strategy comparison also includes observable key presence.
+Unchanged text and strategy-key presence cause no conversion, validation,
 normalization, state update, scheduler call, or notification. Distinct text produces a result when a callback
 exists even if the effective option stays the same: 40 -> 50 reports Normalized at 32; 0 -> 1 reports Accepted
 at 1; Sequential -> sequential reports Accepted with canonical text Sequential. Only changed effective limits
-or strategies reach the scheduler, atomically when both change.
+or strategies reach the scheduler, atomically when both change. A presence change between absent and explicit
+null reports Rejected even though RequestedValue remains null; repeated unchanged absence or null does not notify.
 
 At runtime an invalid value, deletion of a key/section, or null value retains the last valid effective
 value for that property and reports Rejected; monitoring continues. Repeated invalid text or absence does not generate repeated notices
@@ -364,9 +367,9 @@ the later singleton baseline is silent.
 | `string? Reason` | English normalization/rejection explanation; optional for Accepted. |
 
 The callback is `Action<IReadOnlyList<ConfigurationChangeResult>>`. It receives one immutable collection per
-reload with observed raw changes, containing one immutable result per changed property; unchanged properties
+reload with observed raw changes or changed strategy-key presence, containing one immutable result per changed property; unchanged properties
 are excluded. Results list MaxConcurrentSends before SchedulingStrategy when both change. No callback runs
-when neither raw value changed. Previous and effective values use culture-independent canonical text;
+when neither raw values nor strategy-key presence changed. Previous and effective values use culture-independent canonical text;
 requested values retain the original text. Internal validation and scheduler configuration remain strongly typed.
 
 Both properties are validated independently. Valid changes apply even when the other property is rejected.

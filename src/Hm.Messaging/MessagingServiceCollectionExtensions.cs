@@ -69,7 +69,7 @@ public static class MessagingServiceCollectionExtensions
     /// <param name="configuration">Any configuration root or section containing MaxConcurrentSends and an optional SchedulingStrategy.
     /// Dynamic changes require the source to emit reload notifications.</param>
     /// <param name="onConfigurationChangeResult">An optional consumer callback receiving an immutable list of immutable results once per observed reload
-    /// with changed raw values. Only changed properties are included. Initial registration normalization
+    /// with changed raw values or observable strategy-key presence. Only changed properties are included. Initial registration normalization
     /// sends a single-result list; singleton initialization is silent.
     /// Null disables notifications, not monitoring.</param>
     /// <returns>A fluent builder using the same collection; its dynamic monitor is owned and disposed by DI.</returns>
@@ -96,7 +96,9 @@ public static class MessagingServiceCollectionExtensions
     /// The consumer may correct configuration and retry resolution; no application termination
     /// is requested by Core.</para>
     /// <para>After initialization, each reload reads configuration outside internal locks and compares raw values
-    /// before conversion. Unchanged properties are ignored. Each changed property is validated independently;
+    /// before conversion. Strategy comparison also includes observable key presence, so introducing an explicit
+    /// null after initial absence reports rejection while retaining the last valid strategy. Repeated unchanged
+    /// text and presence are ignored. Each changed property is validated independently;
     /// invalid or removed runtime properties retain their last valid effective values and report rejection,
     /// while other valid changes still apply. An initially absent strategy is monitored for later introduction.
     /// Effective changes are adopted atomically through one synchronized scheduler update; unchanged effective
@@ -147,8 +149,7 @@ public static class MessagingServiceCollectionExtensions
         string? requested = configuration[MessagingConfiguration.Key];
         string path = MessagingConfiguration.OptionPath(configuration);
         (ConfigurationChangeStatus status, int value, string? reason) = MessagingConfiguration.InitialValue(requested, path);
-        string? requestedStrategy = configuration[MessagingConfiguration.StrategyKey];
-        bool strategyPresent = requestedStrategy is not null || MessagingConfiguration.HasStrategy(configuration);
+        (string? requestedStrategy, bool strategyPresent) = MessagingConfiguration.ReadStrategy(configuration);
         SchedulingStrategy strategy = MessagingConfiguration.InitialStrategy(requestedStrategy, strategyPresent,
             MessagingConfiguration.OptionPath(configuration, MessagingConfiguration.StrategyKey));
         if (status == ConfigurationChangeStatus.Normalized && onConfigurationChangeResult is not null)

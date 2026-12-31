@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading.Channels;
 using Hm.Messaging.Internal;
 using Hm.Messaging.Tests.Registration;
@@ -42,7 +43,7 @@ public sealed class SendSchedulerTests
         {
             using var cancellation = new CancellationTokenSource();
             var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var invoked = new System.Collections.Concurrent.ConcurrentDictionary<int, int>();
+            var invoked = new ConcurrentDictionary<int, int>();
             Func<CancellationToken, Task<int>>[] operations = [.. Enumerable.Range(0, 8).Select(index =>
                 (Func<CancellationToken, Task<int>>)(ignoredToken => { _ = invoked.AddOrUpdate(index, 1, (_, count) => count + 1); return Task.FromResult(index); }))];
             var call = Task.Run(async () =>
@@ -52,7 +53,7 @@ public sealed class SendSchedulerTests
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
             }, Cancellation);
             var cancel = Task.Run(async () => { await start.Task; cancellation.Cancel(); }, Cancellation);
-            var update = Task.Run(async () => { await start.Task; scheduler.UpdateLimit(1); scheduler.UpdateLimit(3); }, Cancellation);
+            var update = Task.Run(async () => { await start.Task; scheduler.UpdateConfiguration(1, SchedulingStrategy.RoundRobin); scheduler.UpdateConfiguration(3, SchedulingStrategy.RoundRobin); }, Cancellation);
             start.SetResult();
             await Wait(Task.WhenAll(call, cancel, update));
             Assert.All(invoked.Values, count => Assert.Equal(1, count));
@@ -124,6 +125,7 @@ public sealed class SendSchedulerTests
             entered.SetResult();
             return Task.FromResult("second");
         }], Cancellation);
+        Assert.Equal(1, scheduler.OccupiedCount);
         Assert.False(entered.Task.IsCompleted);
         work.ReleaseAll();
         await Wait(first);
@@ -166,8 +168,8 @@ public sealed class SendSchedulerTests
         var work = new Work(21);
         Task<IReadOnlyList<OperationOutcome<int>>> task = scheduler.ScheduleAsync(work.Operations, Cancellation);
         for (int i = 0; i < 15; i++) { _ = await work.Started(); }
-        scheduler.UpdateLimit(10);
-        scheduler.UpdateLimit(latest);
+        scheduler.UpdateConfiguration(10, SchedulingStrategy.RoundRobin);
+        scheduler.UpdateConfiguration(latest, SchedulingStrategy.RoundRobin);
         Assert.Equal(15 + additional, scheduler.OccupiedCount);
         for (int i = 0; i < additional; i++) { _ = await work.Started(); }
         Assert.False(work.Starts.Reader.TryRead(out _));
@@ -179,17 +181,27 @@ public sealed class SendSchedulerTests
     public async Task ReductionPreventsAdmissionUntilOccupiedFallsBelowLatestLimit()
     {
         var scheduler = new SendScheduler(3);
-        var work = new Work(5);
+        Task<int>? lastActive = null;
+        var order = new ConcurrentQueue<bool>();
+        var work = new Work(5, index =>
+        {
+            if (index >= 3) { order.Enqueue(lastActive?.IsCompleted == true); }
+        });
         Task<IReadOnlyList<OperationOutcome<int>>> task = scheduler.ScheduleAsync(work.Operations, Cancellation);
         for (int i = 0; i < 3; i++) { _ = await work.Started(); }
-        scheduler.UpdateLimit(1);
+        lastActive = work.Completion(2);
+        scheduler.UpdateConfiguration(1, SchedulingStrategy.RoundRobin);
+        Assert.Equal(3, scheduler.OccupiedCount);
         work.Release(0);
         work.Release(1);
+        await Wait(Task.WhenAll(work.Completion(0), work.Completion(1)));
         Assert.False(work.Starts.Reader.TryRead(out _));
         work.Release(2);
         Assert.Equal(3, await work.Started());
         work.ReleaseAll();
         await Wait(task);
+        Assert.Equal(2, order.Count);
+        Assert.All(order, valid => Assert.True(valid, "A pending operation started before the last retained slot terminated."));
     }
 
     [Fact]
@@ -226,10 +238,12 @@ public sealed class SendSchedulerTests
         var other = new Work(1);
         Task<IReadOnlyList<OperationOutcome<int>>> unrelated = scheduler.ScheduleAsync(other.Operations, Cancellation);
         Assert.False(cancelled.IsCompleted);
+        Assert.Equal(1, scheduler.OccupiedCount);
         Assert.False(other.Starts.Reader.TryRead(out _));
         active.Release(0);
         _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
         Assert.Equal(0, await other.Started());
+        Assert.Equal(1, scheduler.OccupiedCount);
         Assert.False(active.Starts.Reader.TryRead(out _));
         other.ReleaseAll();
         await Wait(unrelated);
@@ -315,17 +329,33 @@ public sealed class SendSchedulerTests
     internal sealed class Work
     {
         private readonly TaskCompletionSource[] release;
+        private readonly Task<int>?[] executions;
         internal readonly Channel<int> Starts = Channel.CreateUnbounded<int>();
         internal Func<CancellationToken, Task<int>>[] Operations { get; }
-        internal Work(int count)
+        internal Work(int count, Action<int>? onStart = null)
         {
             release = [.. Enumerable.Range(0, count).Select(ignoredToken => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))];
-            Operations = [.. Enumerable.Range(0, count).Select(index => (Func<CancellationToken, Task<int>>)(async ignoredToken =>
+            executions = new Task<int>?[count];
+            Operations = [.. Enumerable.Range(0, count).Select(index => (Func<CancellationToken, Task<int>>)(ignoredToken =>
             {
-                await Starts.Writer.WriteAsync(index, Cancellation);
-                await release[index].Task.WaitAsync(TimeSpan.FromSeconds(10), Cancellation);
-                return index;
+                Cancellation.ThrowIfCancellationRequested();
+                Task<int> execution = ExecuteAsync(index);
+                Volatile.Write(ref executions[index], execution);
+                onStart?.Invoke(index);
+                _ = Starts.Writer.TryWrite(index);
+                return execution;
             }))];
+        }
+
+        private async Task<int> ExecuteAsync(int index)
+        {
+            await release[index].Task.WaitAsync(TimeSpan.FromSeconds(10), Cancellation);
+            return index;
+        }
+
+        internal Task<int> Completion(int index)
+        {
+            return Volatile.Read(ref executions[index]) ?? throw new InvalidOperationException("The operation has not started.");
         }
         internal async Task<int> Started()
         {

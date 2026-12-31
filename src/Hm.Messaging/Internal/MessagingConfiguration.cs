@@ -49,9 +49,12 @@ internal static class MessagingConfiguration
             : (ConfigurationChangeStatus.Rejected, null, "The value must be RoundRobin or Sequential; numeric representations are not supported.");
     }
 
-    internal static bool HasStrategy(IConfiguration configuration)
+    internal static (string? Value, bool Present) ReadStrategy(IConfiguration configuration)
     {
-        return configuration.GetChildren().Any(section => string.Equals(section.Key, StrategyKey, StringComparison.OrdinalIgnoreCase));
+        string? value = configuration[StrategyKey];
+        bool present = value is not null || configuration.GetChildren()
+            .Any(section => string.Equals(section.Key, StrategyKey, StringComparison.OrdinalIgnoreCase));
+        return (value, present);
     }
 
     internal static SchedulingStrategy InitialStrategy(string? requested, bool present, string path)

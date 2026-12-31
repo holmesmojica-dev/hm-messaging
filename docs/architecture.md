@@ -72,7 +72,8 @@ When the indexer returns null, key presence is checked through IConfiguration.Ge
 case-insensitive comparison. A visible null is rejected at registration and singleton initialization. Child-key
 enumeration stays outside internal locks and participates in the initialization generation check. A provider
 that omits the key and returns null exposes no distinction from absence through IConfiguration; the initial
-default applies in that case. Runtime raw-value handling and removal semantics are unchanged.
+default applies in that case. The shared ReadStrategy operation supplies both raw text and observable presence
+to registration, initialization, and runtime monitoring, without inspecting concrete providers.
 
 Registration validates before adding descriptors. Valid initial values are silent; initial normalization can
 notify once with PreviousValue null. A callback failure prevents partial registration. Singleton initialization
@@ -81,7 +82,10 @@ before publishing its scheduler. Invalid initialization releases the subscriptio
 correcting configuration permits a later resolution attempt. No partial monitor or scheduler is cached on failure.
 
 After initialization, native change-token observation reads both raw values outside internal locks, then
-compares them ordinally under the state lock before conversion. Each changed property is validated independently;
+compares text ordinally under the state lock before conversion. Strategy comparison also includes the last
+observed presence flag. Introducing a visible null after initial absence therefore reports Rejected while
+retaining the effective strategy; removing that null key is another distinct observation. Identical text and
+presence produce no repeated notice. Each changed property is validated independently;
 invalid or removed properties retain their last valid effective values. Initially absent strategy is monitored.
 Both changed effective values are adopted through one synchronized Scheduler.UpdateConfiguration call, preventing
 admission with an intermediate combination. Unchanged effective state does not update the scheduler. Changed raw

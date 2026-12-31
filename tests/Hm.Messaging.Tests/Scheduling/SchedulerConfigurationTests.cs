@@ -46,7 +46,7 @@ public sealed class SchedulerConfigurationTests
         Task<IReadOnlyList<OperationOutcome<int>>> call = scheduler.ScheduleAsync(work.Operations, Token);
         Assert.Equal(5, scheduler.OccupiedCount);
         for (int index = 0; index < 5; index++) { _ = await work.Started(); }
-        scheduler.UpdateLimit(10);
+        scheduler.UpdateConfiguration(10, SchedulingStrategy.RoundRobin);
         Assert.Equal(10, scheduler.OccupiedCount);
         for (int index = 0; index < 5; index++) { _ = await work.Started(); }
         work.ReleaseAll();
@@ -63,7 +63,7 @@ public sealed class SchedulerConfigurationTests
         for (int index = 0; index < 15; index++) { _ = await active.Started(); }
         var pending = new Work(2);
         Task<IReadOnlyList<OperationOutcome<int>>> next = scheduler.ScheduleAsync(pending.Operations, Token);
-        scheduler.UpdateLimit(10);
+        scheduler.UpdateConfiguration(10, SchedulingStrategy.RoundRobin);
         for (int index = 0; index < 5; index++) { active.Release(index); }
         await Wait(Task.WhenAll(calls.Take(5)));
         Assert.Equal(10, scheduler.OccupiedCount);

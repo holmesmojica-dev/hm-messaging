@@ -46,15 +46,6 @@ internal sealed class SendScheduler(int initialLimit, SchedulingStrategy initial
         return call.Completion.Task;
     }
 
-    internal void UpdateLimit(int value)
-    {
-        lock (sync)
-        {
-            limit = value;
-            Admit();
-        }
-    }
-
     internal void UpdateConfiguration(int value, SchedulingStrategy schedulingStrategy)
     {
         lock (sync)
