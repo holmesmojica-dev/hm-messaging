@@ -4,7 +4,7 @@ namespace Hm.Messaging;
 /// <remarks>
 /// Codes can belong to Core or an independently defined provider catalog. Use one instance per detected
 /// problem, then collect all problems in <see cref="ValidationResult.Failure" />. This type is independent
-/// of <see cref="MessageError" />; future Core orchestration will map errors one to one without losing context.
+/// of <see cref="MessageError" />; callers can explicitly retain its code, message, and context when recording outcomes.
 /// </remarks>
 /// <example>
 /// <code>

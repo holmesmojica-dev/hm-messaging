@@ -2,9 +2,9 @@ namespace Hm.Messaging;
 
 /// <summary>Describes a returned failure, optionally retaining a controlled exception for inspection.</summary>
 /// <remarks>
-/// <para>An expected failure can be represented without an exception. Future orchestration will retain an
-/// unexpected isolated failure through <see cref="Exception" /> while allowing independent operations to
-/// continue. This type does not catch exceptions, send messages, or initiate retries.</para>
+/// <para>An expected failure can be represented without an exception. Supply a controlled
+/// <see cref="MessagingException" /> through <see cref="Exception" /> when the cause should be inspectable.
+/// This type retains supplied data; it does not catch exceptions, send messages, or initiate retries.</para>
 /// <para>All properties are read-only. The exception is retained by reference rather than cloned or frozen;
 /// inherited mutable exception state remains the consumer's responsibility. No relationship is required
 /// between the error code, exception code, affected element, or transient indication.</para>

@@ -4,9 +4,8 @@ namespace Hm.Messaging;
 /// <remarks>
 /// This contract does not run validators. <see cref="IsValid" /> is derived exclusively from
 /// <see cref="Errors" />. A failure preserves supplied error references, their order, and repetitions.
-/// Future orchestration will convert each error to a separate <see cref="MessageError" /> with the same
-/// code, message and affected element and with <see cref="MessageError.IsTransient" /> false.
-/// That conversion and sending behavior are not implemented by this type.
+/// Callers construct <see cref="MessageError" /> explicitly when recording message outcomes.
+/// This type performs no error conversion or sending.
 /// </remarks>
 /// <example>
 /// <code>

@@ -8,9 +8,9 @@ namespace Hm.Messaging;
 /// <para>Providers are intended for singleton use and must support concurrent calls to both methods without
 /// mutating reusable payloads. Implementations own the thread safety and lifetime of their resources and
 /// their external-operation timeouts. The interface supplies no synchronization or registration.</para>
-/// <para>Validation is synchronous and performs no network operations. Future Core orchestration will validate
-/// each selected provider before attempting its send; a validation failure will affect only that provider.
-/// This interface implements neither routing nor orchestration, retries, or exception isolation.</para>
+/// <para>Validation is synchronous and performs no network operations. Callers validate before sending,
+/// and implementations preserve essential invariants on direct calls. The interface supplies no routing,
+/// orchestration, retry policy, or exception-isolation wrapper.</para>
 /// </remarks>
 /// <example>
 /// <code>

@@ -18,7 +18,6 @@ remain mandatory; there is no empty-suite waiver, guessed coverage threshold, or
 | Local / commit | Existing `validate.ps1`; commit mode first checks staged consistency. No Sonar credentials required. |
 | Pull request | SDK, source hygiene, restore with direct/transitive audit, format verification, scanner begin, one Release build/analyzers, infrastructure tests, functional tests with coverage, scanner end, coverage-import confirmation, blocking remote Quality Gate, and Dependency Review. |
 | Main | Independently restore/build/test to generate fresh coverage, analyze Main, confirm import, and require the remote Quality Gate. No repeat of PR formatting, infrastructure regression tests, Dependency Review, or vulnerability audit. |
-| Delivery | Not implemented. Future Delivery must verify the exact commit's successful Main `Quality Gate` result and artifact identity, rather than rerun normal Quality or reuse a PR result. |
 
 Main restore uses `-p:NuGetAudit=false` only for that mechanical invocation to comply with .NET Quality section 11.3.
 The approved repository configuration is unchanged: local and PR restore still audit all direct and transitive
@@ -27,7 +26,7 @@ findings and unavailable vulnerability information. No audit suppressions or fai
 
 ## Workflow architecture
 
-The workflow uses Ubuntu 24.04 GitHub-hosted runners and the SDK selection in `global.json`, including its
+The workflow uses the GitHub-hosted Ubuntu runner configured in its YAML and the SDK selection in `global.json`, including its
 approved stable `latestPatch` policy. `contents: read` is the only declared GitHub token permission.
 
 1. `Analysis Context` rejects fork-originated and Dependabot PR analysis, missing PR origin/author metadata,
@@ -49,20 +48,13 @@ jobs have five-minute timeouts, dependency review ten minutes, and analysis thir
 up to ten minutes for its remote gate. Subsequent structured verification has a two-minute CE deadline,
 two-second polls, and thirty-second HTTP timeouts. Failure, network error, unauthorized access, or timeout blocks.
 
-### Action and scanner versions
+### Action and scanner configuration
 
-Every external action is pinned to a full commit verified against its official release tag:
-
-| Action | Release | Commit |
-| --- | --- | --- |
-| actions/checkout | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
-| actions/setup-dotnet | v6.1.0 | `0f4a354dd5547a28c70b7853dbd95d5b67886e73` |
-| actions/dependency-review-action | v5.0.1 | `bbc44d14a204704ccc493733616cd1e93a0321ec` |
-| actions/upload-artifact | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
-
-The .NET scanner is pinned to `dotnet-sonarscanner` 11.3.0 in `.config/dotnet-tools.json`. Runtime roll-forward is allowed for
-the tool; the project's SDK policy remains unchanged. Tool restore is distinct from application dependency
-restore. No NuGet or Sonar cache is restored across jobs or PR trust boundaries.
+Every external action is pinned to a full commit with a release annotation in the
+[Quality workflow](../.github/workflows/quality.yml). The same file defines runner selection and workflow permissions.
+The .NET scanner is pinned in the [tool manifest](../.config/dotnet-tools.json); its runtime roll-forward
+setting does not change the SDK policy in [global.json](../global.json). Tool restore is separate from
+application restore. No NuGet or Sonar cache is restored across jobs or PR trust boundaries.
 
 ## Reusable scripts and execution order
 
@@ -181,7 +173,7 @@ and resulting Quality Gate. Local .NET coverage does not establish server metric
 Actual new-code and Main coverage conditions belong to the configured SonarQube Quality Gate and new-code
 definition. Every applicable analysis must satisfy that gate; ongoing maintenance must preserve its enforcement
 and verify results for the analyzed commit. Do not copy another HM project's thresholds or create a temporary
-passing gate. Future release eligibility requires the successful Main gate for the exact source commit,
+passing gate. Release eligibility requires the successful Main gate for the exact source commit,
 irrespective of earlier PR success.
 
 ### Submission, task, and analysis correlation
@@ -315,7 +307,7 @@ runs, especially after job renaming or integration changes. Do not substitute a 
 name. Verify any additional required checks in the same way. The workflow does not modify protection or rulesets;
 this guide does not establish the current remote ruleset settings.
 
-For Main eligibility, future Delivery must examine the successful **Quality Gate** job of the **Quality** workflow
+For Main eligibility, use the successful **Quality Gate** job of the **Quality** workflow
 triggered by `push` to `refs/heads/main` at the exact tagged source SHA. A PR check, submitted analysis,
 infrastructure-test pass, missing result, cancelled run, or empty-suite result cannot establish eligibility.
 Delivery automation and eligibility publication scripts are unavailable.

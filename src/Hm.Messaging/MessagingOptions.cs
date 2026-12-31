@@ -5,7 +5,7 @@ namespace Hm.Messaging;
 /// do not change fixed configuration. Zero normalizes to one, values above 32 normalize to 32, and
 /// negatives are rejected during registration with <see cref="Microsoft.Extensions.Options.OptionsValidationException" />.
 /// Undefined scheduling strategies are rejected with the same options validation exception.
-/// The limit does not guarantee the capacity of individual providers. Internal scheduling is implemented; public sending orchestration remains deferred.</remarks>
+/// The limit does not guarantee the capacity of individual providers. The internal scheduler uses these options; the registered IMessaging service does not perform sending.</remarks>
 /// <example>
 /// <code>
 /// using Hm.Messaging;

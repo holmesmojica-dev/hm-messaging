@@ -6,7 +6,7 @@
     <Title>HM Messaging</Title>
     <Authors>Holmes Mojica</Authors>
     <Company>Holmes Mojica Dev</Company>
-    <Description>Foundational channel, transport, and provider identifiers and immutable message request contracts for HM Messaging, a modular, channel-agnostic .NET messaging library under development.</Description>
+    <Description>Provider-independent messaging contracts with immutable requests, validation and results, native dependency-injection registration, provider discovery, and reloadable scheduling options for .NET applications.</Description>
     <PackageTags>messaging;modular;channel-agnostic;dotnet</PackageTags>
     <RepositoryUrl>https://github.com/holmesmojica-dev/hm-messaging</RepositoryUrl>
     <RepositoryType>git</RepositoryType>

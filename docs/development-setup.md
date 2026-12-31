@@ -6,11 +6,10 @@ Run commands from the repository root unless stated otherwise.
 
 ## Requirements
 
-- .NET 10 LTS SDK: `global.json` selects SDK 10.0.401 or a later stable patch in the
-  same SDK feature band. Preview SDKs are not selected.
-- C# 14, supplied by the .NET 10 SDK.
-- PowerShell 7.2 or later (`pwsh`) and Git on `PATH`. Windows PowerShell 5.1 is not supported.
-- Git for Windows on Windows; a POSIX shell for the Git hook on Linux and macOS.
+- The stable .NET SDK selected by [global.json](../global.json), including its roll-forward policy.
+- The target framework and C# language settings in [Directory.Build.props](../Directory.Build.props).
+- PowerShell Core (`pwsh`) satisfying the `#requires` declaration in [validate.ps1](../scripts/validate.ps1), plus Git on PATH. Windows PowerShell is unsupported.
+- Git for Windows on Windows; a POSIX shell for the hook on Linux and macOS.
 - Access to NuGet.org for dependency restore and vulnerability auditing.
 - An editor with `.editorconfig` support is recommended.
 
@@ -35,11 +34,10 @@ The library generates XML documentation and portable symbols. Package configurat
 Source Link, the README, MIT license, and approved logo. The 256 × 256 PNG is below NuGet's 1 MB limit,
 and the README displays it at 128 × 128.
 
-Local builds default to version `1.0.0-dev`, which does not designate a public release.
+Local builds use the development version defined in the project metadata; it does not designate a public release.
 When supplied, `ReleaseVersion` controls the package and informational version and the numeric
-file version; the assembly version remains `1.0.0.0`, as configured by this repository.
-Future Delivery must derive `ReleaseVersion` from the approved release tag and enforce
-HM release eligibility. Publication and release automation are unavailable.
+file version; the assembly version follows the project metadata. Release identity and eligibility are
+governed by the [HM release standard](../CONTRIBUTING.md#governing-references). Publication and release automation are unavailable.
 
 ## Local quality validation
 
@@ -101,7 +99,7 @@ For a complete local run with coverage, use:
 pwsh -NoProfile -File ./scripts/validate.ps1 -CollectCoverage
 ```
 
-Tests use the .NET 10 Microsoft Testing Platform command selected in `global.json`, including
+Tests use the Microsoft Testing Platform command selected in `global.json`, including
 `--minimum-expected-tests 1`. No VSTest adapter, alternate coverage tool, or extra runner is installed.
 Test and coverage failures propagate unchanged; coverage is checked only after successful test execution.
 
@@ -168,7 +166,7 @@ configuration, Git attributes/ignore rules, and documentation text checked by so
 file types also block when unstaged or untracked because their influence cannot be established reliably.
 The sole exclusion is the approved binary logo: it is package-only metadata, is not decoded by source
 hygiene, and is not consumed by the current restore/format/build/test steps. Revisit that exclusion if
-a future quality step consumes it. Ignored untracked build/test artifacts do not block; tracked files
+a quality step starts consuming it. Ignored untracked build/test artifacts do not block; tracked files
 are still checked even if an ignore rule matches them.
 
 For each regular index entry, the check computes the working-tree Git blob identity without writing

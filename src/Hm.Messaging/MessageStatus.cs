@@ -22,6 +22,6 @@ public enum MessageStatus
     NotAttempted,
 
     /// <summary>An unexpected exception affected an isolated operation rather than an expected failure result.</summary>
-    /// <remarks>The planned result retains the controlled exception through <see cref="MessageError.Exception" />.</remarks>
+    /// <remarks>Inspect <see cref="MessageError.Exception" /> when a controlled cause was supplied; the enum itself captures no exception.</remarks>
     UnexpectedFailure
 }

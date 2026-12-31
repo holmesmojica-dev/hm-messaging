@@ -19,30 +19,30 @@ namespace Hm.Messaging;
 public static class CoreErrorCodeCatalog
 {
     /// <summary>Identifies an explicitly addressed provider instance that is not registered.</summary>
-    /// <value>The Core code <c>PROVIDER_NOT_FOUND</c>, intended for a future unattempted routing result.</value>
+    /// <value>The Core code <c>PROVIDER_NOT_FOUND</c>, usable when recording an unattempted routing result.</value>
     public static ErrorCode ProviderNotFound { get; } = ErrorCode.Create("PROVIDER_NOT_FOUND", typeof(CoreErrorCodeCatalog));
 
     /// <summary>Identifies a payload channel with no registered providers.</summary>
-    /// <value>The Core code <c>CHANNEL_NOT_REGISTERED</c>, intended for a future unattempted routing result.</value>
+    /// <value>The Core code <c>CHANNEL_NOT_REGISTERED</c>, usable when recording an unattempted routing result.</value>
     public static ErrorCode ChannelNotRegistered { get; } = ErrorCode.Create("CHANNEL_NOT_REGISTERED", typeof(CoreErrorCodeCatalog));
 
     /// <summary>Identifies an explicitly addressed provider whose channel differs from the payload channel.</summary>
-    /// <value>The Core code <c>CHANNEL_MISMATCH</c>, intended for a future unattempted routing result.</value>
+    /// <value>The Core code <c>CHANNEL_MISMATCH</c>, usable when recording an unattempted routing result.</value>
     public static ErrorCode ChannelMismatch { get; } = ErrorCode.Create("CHANNEL_MISMATCH", typeof(CoreErrorCodeCatalog));
 
     /// <summary>Identifies a transport with no registered providers within the requested channel.</summary>
-    /// <value>The Core code <c>TRANSPORT_NOT_FOUND</c>, intended for a future unattempted routing result.</value>
+    /// <value>The Core code <c>TRANSPORT_NOT_FOUND</c>, usable when recording an unattempted routing result.</value>
     public static ErrorCode TransportNotFound { get; } = ErrorCode.Create("TRANSPORT_NOT_FOUND", typeof(CoreErrorCodeCatalog));
 
-    /// <summary>Identifies a null request, request collection, or collection element at the future send boundary.</summary>
+    /// <summary>Identifies a null request, request collection, or collection element in a message-submission argument.</summary>
     /// <value>The Core code <c>NULL_REQUEST</c>, intended for a thrown <see cref="MessagingException" />.</value>
     public static ErrorCode NullRequest { get; } = ErrorCode.Create("NULL_REQUEST", typeof(CoreErrorCodeCatalog));
 
-    /// <summary>Identifies a request collection with no requests at the future send boundary.</summary>
+    /// <summary>Identifies a request collection with no requests in a message-submission argument.</summary>
     /// <value>The Core code <c>EMPTY_REQUESTS</c>, intended for a thrown <see cref="MessagingException" />.</value>
     public static ErrorCode EmptyRequests { get; } = ErrorCode.Create("EMPTY_REQUESTS", typeof(CoreErrorCodeCatalog));
 
-    /// <summary>Identifies repeated request identities within one future send call.</summary>
+    /// <summary>Identifies repeated request identities within one message-submission batch.</summary>
     /// <value>The Core code <c>DUPLICATE_REQUEST_ID</c>, intended for a thrown <see cref="MessagingException" />.</value>
     public static ErrorCode DuplicateRequestId { get; } = ErrorCode.Create("DUPLICATE_REQUEST_ID", typeof(CoreErrorCodeCatalog));
 

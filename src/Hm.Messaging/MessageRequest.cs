@@ -3,9 +3,9 @@ namespace Hm.Messaging;
 /// <summary>Combines an immutable message payload, a generated request identity, and one addressing mode.</summary>
 /// <remarks>
 /// <para>
-/// Channel addressing selects all providers matching the payload's channel. Provider addressing selects
-/// one instance whose channel must match the payload. Transport addressing selects all providers matching
-/// both channel and transport. These are future routing semantics; this type performs no routing or sending.
+/// Channel-only targeting retains the payload channel without an explicit identifier. Provider targeting
+/// adds one provider instance identity; transport targeting adds a channel-relative transport identity.
+/// These are recorded criteria, not provider selection or delivery. This type performs no routing or sending.
 /// </para>
 /// <para>
 /// Construction rejects null payloads, null payload channels, and null explicit identifiers. Provider and
@@ -83,7 +83,7 @@ public sealed class MessageRequest
     /// <returns>A new request with a generated identity and no explicit provider or transport identifier.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="payload" /> is <see langword="null" />.</exception>
     /// <exception cref="ArgumentException"><paramref name="payload" /> exposes a null <see cref="IMessagePayload.ChannelId" />.</exception>
-    /// <remarks>Future routing will target all providers matching the channel. No routing is performed by this factory.</remarks>
+    /// <remarks>Records channel-only targeting. This factory does not resolve registered providers.</remarks>
     public static MessageRequest Create(IMessagePayload payload)
     {
         return new MessageRequest(payload, null, null);
@@ -95,7 +95,7 @@ public sealed class MessageRequest
     /// <returns>A new request with the supplied provider identifier, a generated request identity, and no transport selection.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="payload" /> or <paramref name="providerId" /> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="payload" /> exposes a null <see cref="IMessagePayload.ChannelId" />.</exception>
-    /// <remarks>Future routing must require the provider's channel to match the payload's channel. This factory does not check compatibility.</remarks>
+    /// <remarks>Records the provider criterion without checking registration or compatibility with the payload channel.</remarks>
     public static MessageRequest Create(IMessagePayload payload, ProviderId providerId)
     {
         ArgumentNullException.ThrowIfNull(providerId);
@@ -108,7 +108,7 @@ public sealed class MessageRequest
     /// <returns>A new request with the supplied transport identifier, a generated request identity, and no provider selection.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="payload" /> or <paramref name="transportId" /> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="payload" /> exposes a null <see cref="IMessagePayload.ChannelId" />.</exception>
-    /// <remarks>Future routing will require exact matches for both channel and transport. This factory does not resolve providers.</remarks>
+    /// <remarks>Records the exact channel/transport criteria. This factory does not resolve providers.</remarks>
     public static MessageRequest Create(IMessagePayload payload, TransportId transportId)
     {
         ArgumentNullException.ThrowIfNull(transportId);
