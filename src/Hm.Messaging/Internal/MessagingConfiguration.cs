@@ -41,12 +41,10 @@ internal static class MessagingConfiguration
 
     internal static (ConfigurationChangeStatus Status, SchedulingStrategy? Value, string? Reason) EvaluateStrategy(string? requested)
     {
-        foreach (SchedulingStrategy value in Enum.GetValues<SchedulingStrategy>())
+        foreach (SchedulingStrategy value in Enum.GetValues<SchedulingStrategy>()
+            .Where(value => string.Equals(requested, value.ToString(), StringComparison.OrdinalIgnoreCase)))
         {
-            if (string.Equals(requested, value.ToString(), StringComparison.OrdinalIgnoreCase))
-            {
-                return (ConfigurationChangeStatus.Accepted, value, null);
-            }
+            return (ConfigurationChangeStatus.Accepted, value, null);
         }
         return (ConfigurationChangeStatus.Rejected, null, "The value must be RoundRobin or Sequential; numeric representations are not supported.");
     }
