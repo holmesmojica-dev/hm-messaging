@@ -7,10 +7,11 @@ namespace Hm.Messaging.Internal;
 internal static class MessagingConfiguration
 {
     internal const string Key = nameof(MessagingOptions.MaxConcurrentSends);
+    internal const string StrategyKey = nameof(MessagingOptions.SchedulingStrategy);
 
-    internal static string OptionPath(IConfiguration configuration)
+    internal static string OptionPath(IConfiguration configuration, string key = Key)
     {
-        return configuration is IConfigurationSection section ? ConfigurationPath.Combine(section.Path, Key) : Key;
+        return configuration is IConfigurationSection section ? ConfigurationPath.Combine(section.Path, key) : key;
     }
 
     internal static (ConfigurationChangeStatus Status, int? Value, string? Reason) Evaluate(string? requested)
@@ -38,11 +39,47 @@ internal static class MessagingConfiguration
             : throw new OptionsValidationException(Options.DefaultName, typeof(MessagingOptions), [$"{path}: {reason}"]);
     }
 
-    internal static void Notify(Action<ConfigurationChangeResult> callback, ConfigurationChangeResult result)
+    internal static (ConfigurationChangeStatus Status, SchedulingStrategy? Value, string? Reason) EvaluateStrategy(string? requested)
+    {
+        SchedulingStrategy? match = Enum.GetValues<SchedulingStrategy>()
+            .Select(value => (SchedulingStrategy?)value)
+            .FirstOrDefault(value => string.Equals(requested, value.ToString(), StringComparison.OrdinalIgnoreCase));
+        return match is SchedulingStrategy strategy
+            ? (ConfigurationChangeStatus.Accepted, strategy, null)
+            : (ConfigurationChangeStatus.Rejected, null, "The value must be RoundRobin or Sequential; numeric representations are not supported.");
+    }
+
+    internal static (string? Value, bool Present) ReadStrategy(IConfiguration configuration)
+    {
+        string? value = configuration[StrategyKey];
+        bool present = value is not null || configuration.GetChildren()
+            .Any(section => string.Equals(section.Key, StrategyKey, StringComparison.OrdinalIgnoreCase));
+        return (value, present);
+    }
+
+    internal static SchedulingStrategy InitialStrategy(string? requested, bool present, string path)
+    {
+        if (!present) { return SchedulingStrategy.RoundRobin; }
+        (_, SchedulingStrategy? value, string? reason) = EvaluateStrategy(requested);
+        return value ?? throw new OptionsValidationException(Options.DefaultName, typeof(MessagingOptions), [$"{path}: {reason}"]);
+    }
+
+    internal static SchedulingStrategy ValidateStrategy(SchedulingStrategy strategy)
+    {
+        return Enum.IsDefined(strategy) ? strategy
+            : throw new OptionsValidationException(Options.DefaultName, typeof(MessagingOptions), [$"{StrategyKey}: The strategy must be a defined SchedulingStrategy value."]);
+    }
+
+    internal static string Text(int value)
+    {
+        return value.ToString(CultureInfo.InvariantCulture);
+    }
+
+    internal static void Notify(Action<IReadOnlyList<ConfigurationChangeResult>> callback, IReadOnlyList<ConfigurationChangeResult> results)
     {
         try
         {
-            callback(result);
+            callback(results);
         }
         catch (Exception exception)
         {

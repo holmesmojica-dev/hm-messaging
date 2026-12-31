@@ -25,7 +25,7 @@ public sealed class SchedulerIsolationTests
         {
             Ambient.Value = "first";
             var blocker = new Work(1);
-            Task<IReadOnlyList<int>> first = scheduler.ScheduleAsync(blocker.Operations, cancellation.Token);
+            Task<IReadOnlyList<OperationOutcome<int>>> first = scheduler.ScheduleAsync(blocker.Operations, cancellation.Token);
             _ = await blocker.Started();
             Ambient.Value = "second";
             static async Task<string?> operation(CancellationToken ignoredToken)
@@ -37,7 +37,7 @@ public sealed class SchedulerIsolationTests
                 Ambient.Value = "modified only inside this operation";
                 return before;
             }
-            Task<IReadOnlyList<string?>> second;
+            Task<IReadOnlyList<OperationOutcome<string?>>> second;
             if (admission == 3)
             {
                 using (ExecutionContext.SuppressFlow()) { second = scheduler.ScheduleAsync([operation], Token); }
@@ -54,13 +54,13 @@ public sealed class SchedulerIsolationTests
             else if (admission == 2)
             {
                 // Cancel a waiting unrelated call; admission is triggered from cancellation.
-                Task<IReadOnlyList<int>> waiting = scheduler.ScheduleAsync([ignoredToken => Task.FromResult(0)], cancellation.Token);
+                Task<IReadOnlyList<OperationOutcome<int>>> waiting = scheduler.ScheduleAsync([ignoredToken => Task.FromResult(0)], cancellation.Token);
                 cancellation.Cancel();
                 blocker.ReleaseAll();
                 _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
             }
             else { blocker.ReleaseAll(); }
-            string? observed = Assert.Single(await second.WaitAsync(TimeSpan.FromSeconds(10), Token));
+            string? observed = Assert.Single(await second.WaitAsync(TimeSpan.FromSeconds(10), Token)).Result;
             Assert.Equal(admission == 3 ? null : "second", observed);
             Assert.Equal("unrelated admitting context", Ambient.Value);
             blocker.ReleaseAll();
@@ -81,8 +81,8 @@ public sealed class SchedulerIsolationTests
             await Task.Yield();
             return original;
         }
-        IReadOnlyList<string?> results = await scheduler.ScheduleAsync([operation, operation, operation], Token);
-        Assert.All(results, result => Assert.Equal("origin", result));
+        IReadOnlyList<OperationOutcome<string?>> results = await scheduler.ScheduleAsync([operation, operation, operation], Token);
+        Assert.All(results, result => Assert.Equal("origin", result.Result));
         Assert.Equal("origin", Ambient.Value);
     }
 
@@ -99,7 +99,7 @@ public sealed class SchedulerIsolationTests
         var multiple = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         multiple.SetException([a, b]);
         var tail = new Work(1);
-        Task<IReadOnlyList<int>> group = scheduler.ScheduleAsync([
+        Task<IReadOnlyList<OperationOutcome<int>>> group = scheduler.ScheduleAsync([
             ignoredToken => multiple.Task, ignoredToken => throw c, tail.Operations[0]], cancellation.Token);
         _ = await tail.Started();
         Assert.False(group.IsCompleted);
@@ -112,11 +112,10 @@ public sealed class SchedulerIsolationTests
             Assert.Equal(0, scheduler.OccupiedCount);
             return;
         }
-        _ = await Assert.ThrowsAnyAsync<Exception>(() => group);
-        Assert.Equal(3, group.Exception!.InnerExceptions.Count);
-        Assert.Contains(a, group.Exception.InnerExceptions);
-        Assert.Contains(b, group.Exception.InnerExceptions);
-        Assert.Contains(c, group.Exception.InnerExceptions);
+        IReadOnlyList<OperationOutcome<int>> outcomes = await group;
+        Assert.Equal([a, b], outcomes[0].Exceptions);
+        Assert.Same(c, Assert.Single(outcomes[1].Exceptions));
+        Assert.Equal(0, outcomes[2].Result);
         Assert.Equal(0, scheduler.OccupiedCount);
     }
 

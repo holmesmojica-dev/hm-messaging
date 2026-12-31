@@ -23,7 +23,7 @@ There is no released package to install. To use the source in a .NET 10 project,
 
 ## Getting started
 
-Register Core once in a native .NET service collection. The default concurrency limit is one:
+Register Core once in a native .NET service collection. The default concurrency limit is one and the default strategy is RoundRobin:
 
 ```csharp
 using Hm.Messaging;
@@ -57,9 +57,9 @@ configuration through native .NET DI. All public APIs in this section are in `Hm
 
 `AddHmMessaging` has three overloads, each returning `IMessagingBuilder`:
 
-- `AddHmMessaging(IServiceCollection services)`: fixed default limit of one.
+- `AddHmMessaging(IServiceCollection services)`: fixed default limit of one and RoundRobin admission.
 - `AddHmMessaging(IServiceCollection services, Action<MessagingOptions> configureOptions)`: a fixed normalized copy.
-- `AddHmMessaging(IServiceCollection services, IConfiguration configuration, Action<ConfigurationChangeResult>? onConfigurationChangeResult = null)`:
+- `AddHmMessaging(IServiceCollection services, IConfiguration configuration, Action<IReadOnlyList<ConfigurationChangeResult>>? onConfigurationChangeResult = null)`:
   an initially validated value and optional reload monitoring supplied by the configuration source.
 
 The extension syntax supplies the first parameter through `services`. A null collection, action, or configuration
@@ -102,13 +102,15 @@ MessagingOptions? captured = null;
 IMessagingBuilder builder = services.AddHmMessaging(options =>
 {
     options.MaxConcurrentSends = 50; // Normalized to 32 before service registration.
+    options.SchedulingStrategy = SchedulingStrategy.Sequential;
     captured = options;
 });
 captured!.MaxConcurrentSends = 7; // Core retains its fixed copy of 32.
 ```
 
-`MessagingOptions` is sealed and has only mutable `int MaxConcurrentSends`, initially one. Assignment itself
-does not validate or update Core. Omitting assignment in the action retains one. The action runs once during
+`MessagingOptions` is sealed, with mutable `int MaxConcurrentSends` (initially one) and
+`SchedulingStrategy SchedulingStrategy` (initially RoundRobin). Assignment itself does not validate or update Core.
+Undefined enum values cause `OptionsValidationException` during registration. Omitting assignment in the action retains one. The action runs once during
 registration; an exception it throws propagates unchanged and Core adds no partial service descriptors.
 Fixed configuration never subscribes, even if the action reads values from an `IConfiguration`.
 
@@ -134,9 +136,35 @@ without calling the callback. The failures identify the option path. Initial val
 consumer. An initial normalization invokes the optional callback once before adding services; its snapshot
 has `PreviousValue = null`. An exception from that callback prevents partial registration as described below.
 
+### Strategy configuration
+
+The default/action overloads use RoundRobin unless a defined strategy is assigned. For IConfiguration,
+MaxConcurrentSends is mandatory initially. A missing SchedulingStrategy defaults to RoundRobin; a supplied
+value must exactly name `RoundRobin` or `Sequential`, ignoring case. Empty text, surrounding whitespace,
+numeric strings such as `"0"` or `"1"`, combined names, and unknown values are rejected with
+`OptionsValidationException`. Strategy values are not normalized. An invalid initial property prevents all
+Core registration and callbacks, even when another initial property would normalize.
+
+An explicitly configured null strategy is also invalid when the provider exposes its key, as .NET 10's
+in-memory and JSON providers do. Core distinguishes that visible key from an absent property through
+IConfiguration child sections. If a provider hides the key and returns null, the abstraction cannot distinguish
+that value from absence, so the initial default applies. At runtime, introducing a visible null key after initial
+absence reports Rejected and preserves the last valid strategy. Removal also preserves that strategy.
+
+```json
+{
+  "MaxConcurrentSends": 4,
+  "SchedulingStrategy": "Sequential"
+}
+```
+
+Initial valid configuration is silent. Initial concurrency normalization notifies once with an immutable
+single-result collection and PreviousValue null. First singleton resolution revalidates both properties as
+a fresh silent baseline; normalization there never invokes the callback. See the recovery examples below.
+
 ### Dynamic configuration, chosen sections, and recovery
 
-Pass any root or section; Core reads only the relative `MaxConcurrentSends` key. No section name or hierarchy
+Pass any root or section; Core reads the relative `MaxConcurrentSends` and `SchedulingStrategy` keys. No section name or hierarchy
 is reserved. Only the `IConfiguration` overload monitors reloads, including when the callback is omitted.
 The source must actually emit reload notifications. Editing a value without a notification does not promise
 an update, and source-level errors such as malformed JSON can prevent any notification from reaching Core.
@@ -164,13 +192,16 @@ public static class Registration
 
 public static class ConsumerDiagnostics
 {
-    public static void Report(ConfigurationChangeResult result)
+    public static void Report(System.Collections.Generic.IReadOnlyList<ConfigurationChangeResult> results)
     {
         try
         {
             // Diagnostics belong to the consumer; Core has no internal logging dependency.
-            System.Console.WriteLine($"{result.OptionPath}: {result.PreviousValue} -> {result.RequestedValue}; " +
-                $"{result.Status}, effective {result.EffectiveValue}, {result.Reason}");
+            foreach (ConfigurationChangeResult result in results)
+            {
+                System.Console.WriteLine($"{result.OptionPath}: {result.PreviousValue} -> {result.RequestedValue}; " +
+                    $"{result.Status}, effective {result.EffectiveValue}, {result.Reason}");
+            }
         }
         catch (System.Exception failure)
         {
@@ -183,10 +214,10 @@ public static class ConsumerDiagnostics
 
 Registration and singleton initialization are separate Fail Fast boundaries. `AddHmMessaging` validates
 registration-time configuration and preserves its normalization-notification behavior. Dynamic monitoring
-becomes active when `IMessaging` is first resolved; the monitor subscribes before reading and validating the
-current value under synchronization. This current value is a fresh initialization baseline, not a replay of
-runtime changes. A valid or normalized baseline initializes the scheduler's effective limit silently, including
-when the value changed since registration. Earlier changes are not replayed and initialization alone never
+becomes active when `IMessaging` is first resolved; the monitor subscribes before reading both values outside internal locks and synchronizing
+validation and baseline publication. This current value is a fresh initialization baseline, not a replay of
+runtime changes. A valid or normalized baseline initializes the scheduler's effective limit and strategy silently,
+including when values changed since registration. Earlier changes are not replayed and initialization alone never
 invokes the callback.
 
 An invalid initialization baseline propagates `OptionsValidationException` from `GetRequiredService<IMessaging>()`.
@@ -197,14 +228,17 @@ initialization succeeds, an invalid runtime change instead produces Rejected and
 effective concurrency limit; it does not throw `OptionsValidationException`. Consumers must distinguish
 and handle these boundaries.
 
-Each reload reads the current value under synchronization and compares its exact raw text with the last
-observed value, including invalid or missing values. An identical value causes no conversion, validation,
-normalization, state update, scheduler call, or notification. A distinct raw value always produces a result
-when a callback exists, even if the effective limit does not change: 40 -> 50 reports Normalized at 32;
-0 -> 1 reports Accepted at 1. Only changed effective limits reach the internal scheduler boundary.
+Each reload reads both properties outside internal locks and compares their raw text ordinally under
+synchronization, including invalid or missing values. Strategy comparison also includes observable key presence.
+Unchanged text and strategy-key presence cause no conversion, validation,
+normalization, state update, scheduler call, or notification. Distinct text produces a result when a callback
+exists even if the effective option stays the same: 40 -> 50 reports Normalized at 32; 0 -> 1 reports Accepted
+at 1; Sequential -> sequential reports Accepted with canonical text Sequential. Only changed effective limits
+or strategies reach the scheduler, atomically when both change. A presence change between absent and explicit
+null reports Rejected even though RequestedValue remains null; repeated unchanged absence or null does not notify.
 
 At runtime an invalid value, deletion of a key/section, or null value retains the last valid effective
-concurrency limit and reports Rejected; monitoring continues. Repeated invalid text or absence does not generate repeated notices
+value for that property and reports Rejected; monitoring continues. Repeated invalid text or absence does not generate repeated notices
 when unrelated sections reload. A different invalid value generates a new rejection. A later valid value
 recovers normally. Set 1 explicitly to return to one (0 also normalizes to one).
 
@@ -230,7 +264,13 @@ public static class Recovery
             }).Build();
         using IDisposable rootLifetime = (IDisposable)root;
         var services = new ServiceCollection();
-        services.AddHmMessaging(root, result => Console.WriteLine($"{result.Status}: {result.EffectiveValue}"));
+        services.AddHmMessaging(root, results =>
+        {
+            foreach (ConfigurationChangeResult result in results)
+            {
+                Console.WriteLine($"{result.OptionPath}: {result.Status}, effective {result.EffectiveValue}");
+            }
+        });
         services.AddSingleton(createProvider);
         using ServiceProvider container = services.BuildServiceProvider();
         IMessaging messaging = container.GetRequiredService<IMessaging>();
@@ -241,7 +281,8 @@ public static class Recovery
         root["MaxConcurrentSends"] = null;
         root.Reload(); // Rejected; retain 10 and keep observing.
         root["MaxConcurrentSends"] = "20";
-        root.Reload(); // Accepted; effective 20.
+        root["SchedulingStrategy"] = "Sequential";
+        root.Reload(); // One callback containing both changed properties; concurrency 20 and Sequential.
         root["MaxConcurrentSends"] = "50";
         root.Reload(); // Normalized; effective 32.
     } // Container disposal unsubscribes the internal monitor.
@@ -319,13 +360,25 @@ the later singleton baseline is silent.
 | Property | Meaning |
 | --- | --- |
 | `string OptionPath` | Full path for a supplied section, or the relative key for a root. |
-| `int? PreviousValue` | Previous effective limit; null only for normalization during registration. |
+| `string? PreviousValue` | Previous effective option value; null only for normalization during registration. |
 | `string? RequestedValue` | Unmodified observed text; null for a missing key or null value. |
-| `int EffectiveValue` | Effective limit after processing, always 1 through 32. |
+| `string EffectiveValue` | Adopted configuration: an invariant integer from 1 through 32 or canonical strategy name. It does not mean a scheduling transition has finished. |
 | `ConfigurationChangeStatus Status` | Accepted without adjustment, Normalized into range, or Rejected while retaining the limit. |
 | `string? Reason` | English normalization/rejection explanation; optional for Accepted. |
 
-State and the effective limit are updated before results are queued. One executor drains informative callbacks
+The callback is `Action<IReadOnlyList<ConfigurationChangeResult>>`. It receives one immutable collection per
+reload with observed raw changes or changed strategy-key presence, containing one immutable result per changed property; unchanged properties
+are excluded. Results list MaxConcurrentSends before SchedulingStrategy when both change. No callback runs
+when neither raw values nor strategy-key presence changed. Previous and effective values use culture-independent canonical text;
+requested values retain the original text. Internal validation and scheduler configuration remain strongly typed.
+
+Both properties are validated independently. Valid changes apply even when the other property is rejected.
+Rejected or removed runtime values retain their last valid effective values, including when a section disappears.
+A strategy absent at initialization is still monitored and can be introduced later. Different raw text can notify
+without changing effective state. The scheduler is updated only for effective changes, with both valid changes
+from a reload applied in one synchronized update. A strategy notice reports adoption without waiting for a transition.
+
+State is applied before grouped results are queued. One executor drains informative callbacks
 in FIFO processing order outside internal locks; two callbacks never run simultaneously for one monitor.
 A blocked callback does not hold Core's locks: independently delivered root notifications can still update
 the effective limit and enqueue later notices. However, an upstream synchronous source can delay those
@@ -368,7 +421,10 @@ public static class Registration
     {
         try
         {
-            return services.AddHmMessaging(configuration, result => Console.WriteLine(result.Status));
+            return services.AddHmMessaging(configuration, results =>
+            {
+                foreach (ConfigurationChangeResult result in results) { Console.WriteLine(result.Status); }
+            });
         }
         catch (OptionsValidationException failure)
         {
@@ -588,6 +644,41 @@ ProviderInfo[] descriptors =
 ProviderInfo[] sameLogicalTransport = descriptors
     .Where(info => info.ChannelId == alpha && info.TransportId == primary).ToArray();
 Console.WriteLine(sameLogicalTransport.Length); // 2; the beta descriptor has a different logical transport.
+```
+
+### Discovery extension methods
+
+`MessagingDiscoveryExtensions` queries the existing parameterless GetProviders contract; it adds no abstract
+members, provider state, registry, or cache. All queries are synchronous and use exact identifier equality.
+
+| Extension signature | Return value |
+| --- | --- |
+| `ProviderInfo? GetProvider(this IMessaging messaging, ProviderId providerId)` | Matching immutable descriptor, or null if absent. |
+| `IReadOnlyList<ProviderInfo> GetProviders(this IMessaging messaging, ChannelId channelId)` | Immutable snapshot of matching channels in original discovery order; empty if none. |
+| `IReadOnlyList<ProviderInfo> GetProviders(this IMessaging messaging, TransportId transportId)` | Immutable snapshot of matching transport values across all channels, in discovery order; empty if none. |
+
+All required arguments reject null with ArgumentNullException, naming `messaging`, `providerId`, `channelId`,
+or `transportId`. A transport-only query does not assert global transport uniqueness. Filter by channel as well
+when you need one logical channel/transport pair. These are metadata queries, not routing.
+
+```csharp
+using System;
+using Hm.Messaging;
+namespace DiscoveryConsumerExamples;
+public static class Queries
+{
+    public static void Inspect(IMessaging messaging, ProviderId id, ChannelId channel, TransportId transport)
+    {
+        ProviderInfo? provider = messaging.GetProvider(id);
+        Console.WriteLine(provider?.ProviderId.Value);
+        foreach (ProviderInfo info in messaging.GetProviders(channel)) { Console.WriteLine(info.ProviderId.Value); }
+        foreach (ProviderInfo info in messaging.GetProviders(transport))
+        {
+            // The same transport value may occur in different channels.
+            Console.WriteLine($"{info.ChannelId.Value}: {info.ProviderId.Value}");
+        }
+    }
+}
 ```
 
 ### Messaging interface
@@ -979,9 +1070,30 @@ payload validation, sending, scheduling, cancellation handling, exception isolat
 ## Concurrency and cancellation
 
 `MessagingOptions.MaxConcurrentSends` configures shared capacity within one DI container, with an effective
-range of 1 through 32. The internal scheduler supports Round Robin admission, runtime limit changes, execution-context
-isolation, and per-call cancellation. It is not connected to public sending yet: neither `IMessaging.SendAsync`
-overload executes operations or observes cancellation; both throw `NotSupportedException` immediately.
+range of 1 through 32. Both strategies use the same internal scheduler and capacity pool, across calls and
+result types. Internal scheduling is not connected to public sending: both `IMessaging.SendAsync` overloads
+throw `NotSupportedException` immediately, including for cancelled input.
+
+| SchedulingStrategy | Admission guarantee |
+| --- | --- |
+| RoundRobin (default) | Eligible logical calls receive turns and use all available capacity. New calls join the end; remaining operations requeue. There is no cross-call execution or completion ordering guarantee. |
+| Sequential | Calls are selected FIFO by original arrival. Only one call runs operations at a time, with concurrency up to the shared limit inside that call. The next call waits until all operations of the current call terminate, including faulted operations. |
+
+Call ordering is not operation completion ordering: operations within the selected Sequential call may finish
+in any order. Individual faults do not stop later eligible operations or calls. Decreasing capacity preserves
+active reservations and blocks new admission until capacity is available; increasing it exposes more capacity.
+
+Changing RoundRobin to Sequential suspends new admission until all already admitted operations reach terminal
+states. Pending operations, completed outcomes, and tokens are retained; scheduling then resumes by original
+call arrival. Changing Sequential to RoundRobin applies immediately without waiting for active operations.
+The latest valid strategy prevails: switching back to RoundRobin during a drain cancels only the transition,
+never the operations. Runtime strategy changes require no restart. Notifications report the adopted strategy,
+which may still be waiting for its transition to finish.
+
+Consumer cancellation removes only that call's pending operations and retains capacity for active operations
+until they actually terminate. The internal call then propagates cancellation with its original token and
+no partial outcome collection; cancellation takes precedence over individual faults. These internal guarantees
+and execution-context isolation do not imply that public sending is operational.
 
 External providers must be thread-safe singletons and cooperate with the cancellation tokens passed directly
 to their own `SendAsync`. Acceptance cannot be rolled back. No automatic retries, idempotency, or deduplication

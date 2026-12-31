@@ -14,7 +14,7 @@ public sealed class JsonConfigurationIntegrationTests
         using var fixture = new JsonConfigurationFixture();
         var reports = new ConcurrentQueue<ConfigurationChangeResult>();
         var services = new ServiceCollection();
-        _ = services.AddHmMessaging(fixture.Configuration, reports.Enqueue).AddMessagingExample();
+        _ = services.AddHmMessaging(fixture.Configuration, results => { foreach (ConfigurationChangeResult item in results) { reports.Enqueue(item); } }).AddMessagingExample();
         using ServiceProvider container = services.BuildServiceProvider();
         _ = container.GetRequiredService<IMessaging>();
         SendScheduler scheduler = container.GetRequiredService<SendScheduler>();
@@ -42,8 +42,8 @@ public sealed class JsonConfigurationIntegrationTests
             Assert.Equal(before + 1, reports.Count);
             ConfigurationChangeResult result = reports.Last();
             Assert.Equal(value, result.RequestedValue);
-            Assert.Equal(previous, result.PreviousValue);
-            Assert.Equal(effective, result.EffectiveValue);
+            Assert.Equal(previous.ToString(System.Globalization.CultureInfo.InvariantCulture), result.PreviousValue);
+            Assert.Equal(effective.ToString(System.Globalization.CultureInfo.InvariantCulture), result.EffectiveValue);
             Assert.Equal(status, result.Status);
             Assert.Equal(effective, scheduler.Limit);
             Assert.Equal("Application:Messaging:MaxConcurrentSends", result.OptionPath);
@@ -67,7 +67,7 @@ public sealed class JsonConfigurationIntegrationTests
         using var fixture = new JsonConfigurationFixture();
         var reports = new ConcurrentQueue<ConfigurationChangeResult>();
         var services = new ServiceCollection();
-        _ = services.AddHmMessaging(fixture.Configuration, reports.Enqueue).AddMessagingExample();
+        _ = services.AddHmMessaging(fixture.Configuration, results => { foreach (ConfigurationChangeResult item in results) { reports.Enqueue(item); } }).AddMessagingExample();
         using ServiceProvider container = services.BuildServiceProvider();
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         await fixture.WaitForReloadAsync(fixture.Write(beforeResolution), cancellation);
@@ -84,8 +84,8 @@ public sealed class JsonConfigurationIntegrationTests
         Assert.Empty(reports);
         await fixture.WaitForReloadAsync(fixture.Write("20"), cancellation);
         ConfigurationChangeResult result = Assert.Single(reports);
-        Assert.Equal(expected, result.PreviousValue);
-        Assert.Equal(20, result.EffectiveValue);
+        Assert.Equal(expected.ToString(System.Globalization.CultureInfo.InvariantCulture), result.PreviousValue);
+        Assert.Equal(20.ToString(System.Globalization.CultureInfo.InvariantCulture), result.EffectiveValue);
     }
 
     [Fact]
@@ -98,10 +98,11 @@ public sealed class JsonConfigurationIntegrationTests
         var reports = new ConcurrentQueue<int>();
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         var services = new ServiceCollection();
-        _ = services.AddHmMessaging(fixture.Configuration, result =>
+        _ = services.AddHmMessaging(fixture.Configuration, results =>
         {
-            reports.Enqueue(result.EffectiveValue);
-            if (result.EffectiveValue != 11) { return; }
+            ConfigurationChangeResult result = Assert.Single(results);
+            reports.Enqueue(int.Parse(result.EffectiveValue, System.Globalization.CultureInfo.InvariantCulture));
+            if (result.EffectiveValue != "11") { return; }
             entered.SetResult();
             if (!release.Wait(TimeSpan.FromSeconds(15), cancellation)) { throw new TimeoutException("Test callback was not released."); }
         }).AddMessagingExample();

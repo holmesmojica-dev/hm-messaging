@@ -5,7 +5,8 @@ namespace Hm.Messaging;
 /// Registration-time valid values are silent; registration-time normalizations are reported and invalid
 /// values throw an options validation exception. The later singleton initialization baseline is always
 /// silent, including normalization, and invalid initialization also throws. After initialization, observed
-/// runtime changes report all three statuses after processing.
+/// runtime changes report individual statuses in one immutable collection per reload.
+/// Strategy adoption is reported after the scheduler accepts configuration, without waiting for a transition.
 /// A result is informational and cannot alter or roll back the applied configuration.</remarks>
 /// <example>
 /// <code>
@@ -27,8 +28,8 @@ namespace Hm.Messaging;
 /// <seealso cref="MessagingOptions.MaxConcurrentSends" />
 public sealed class ConfigurationChangeResult
 {
-    internal ConfigurationChangeResult(string optionPath, int? previousValue, string? requestedValue,
-        int effectiveValue, ConfigurationChangeStatus status, string? reason)
+    internal ConfigurationChangeResult(string optionPath, string? previousValue, string? requestedValue,
+        string effectiveValue, ConfigurationChangeStatus status, string? reason)
     {
         OptionPath = optionPath;
         PreviousValue = previousValue;
@@ -42,20 +43,20 @@ public sealed class ConfigurationChangeResult
     /// <value>The full option path for a supplied section, or the relative option key for a supplied root.</value>
     public string OptionPath { get; }
 
-    /// <summary>Gets the effective concurrency limit before this observation.</summary>
-    /// <value>The previous effective limit; null only for an initial normalization during registration.</value>
-    public int? PreviousValue { get; }
+    /// <summary>Gets the effective option value before this observation.</summary>
+    /// <value>The previous effective value as an invariant integer or canonical strategy name; null only for registration-time normalization.</value>
+    public string? PreviousValue { get; }
 
     /// <summary>Gets the unmodified textual configuration value observed by Core.</summary>
     /// <value>The original text, including invalid text; null when the key is missing or has no value.</value>
     public string? RequestedValue { get; }
 
-    /// <summary>Gets the effective limit after processing this observation.</summary>
-    /// <value>An integer from one through 32; the previous limit when the observation was rejected.</value>
-    public int EffectiveValue { get; }
+    /// <summary>Gets the effective option value after processing this observation.</summary>
+    /// <value>A culture-independent integer or canonical strategy name; the previous value when rejected.</value>
+    public string EffectiveValue { get; }
 
     /// <summary>Gets whether Core accepted, normalized, or rejected the requested value.</summary>
-    /// <value>The outcome of conversion, validation, and normalization.</value>
+    /// <value>The individual property outcome of conversion, validation, and normalization.</value>
     public ConfigurationChangeStatus Status { get; }
 
     /// <summary>Gets the explanation of a normalization or rejection.</summary>

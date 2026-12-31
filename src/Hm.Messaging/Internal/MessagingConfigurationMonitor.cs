@@ -7,35 +7,51 @@ internal sealed class MessagingConfigurationMonitor : IDisposable
 {
     private readonly Lock sync = new();
     private readonly IConfiguration configuration;
-    private readonly Action<ConfigurationChangeResult>? callback;
-    private readonly Queue<ConfigurationChangeResult> pending = new();
+    private readonly Action<IReadOnlyList<ConfigurationChangeResult>>? callback;
+    private readonly Queue<IReadOnlyList<ConfigurationChangeResult>> pending = new();
+    private long version;
     private readonly string optionPath;
     private readonly IDisposable subscription;
     private string? lastObservedValue;
     private int currentEffectiveValue;
+    private string? lastObservedStrategy;
+    private bool lastObservedStrategyPresent;
+    private SchedulingStrategy currentStrategy;
+    private readonly string strategyPath;
     private readonly bool initialized;
     private bool draining;
     private bool disposed;
 
-    internal MessagingConfigurationMonitor(IConfiguration configuration, Action<ConfigurationChangeResult>? callback)
+    internal MessagingConfigurationMonitor(IConfiguration configuration, Action<IReadOnlyList<ConfigurationChangeResult>>? callback)
     {
         this.configuration = configuration;
         this.callback = callback;
         optionPath = MessagingConfiguration.OptionPath(configuration);
+        strategyPath = MessagingConfiguration.OptionPath(configuration, MessagingConfiguration.StrategyKey);
         subscription = ChangeToken.OnChange(
             () => new ReloadToken(configuration.GetReloadToken(), Drain), Observe);
         try
         {
-            lock (sync)
+            while (true)
             {
-                // Registration validated an earlier value. This read is the independent,
-                // silent initialization baseline; notifications racing it observe state afterwards.
+                long baselineVersion = Volatile.Read(ref version);
+                // Consumer-supplied IConfiguration getters run outside internal locks.
                 string? baseline = configuration[MessagingConfiguration.Key];
-                (_, int effective, _) = MessagingConfiguration.InitialValue(baseline, optionPath);
-                Scheduler = new SendScheduler(effective);
-                lastObservedValue = baseline;
-                currentEffectiveValue = effective;
-                initialized = true;
+                (string? strategy, bool strategyPresent) = MessagingConfiguration.ReadStrategy(configuration);
+                lock (sync)
+                {
+                    // A notification during either read requires a fresh, silent baseline.
+                    if (baselineVersion != version) { continue; }
+                    (_, int effective, _) = MessagingConfiguration.InitialValue(baseline, optionPath);
+                    currentStrategy = MessagingConfiguration.InitialStrategy(strategy, strategyPresent, strategyPath);
+                    lastObservedStrategy = strategy;
+                    lastObservedStrategyPresent = strategyPresent;
+                    Scheduler = new SendScheduler(effective, currentStrategy);
+                    lastObservedValue = baseline;
+                    currentEffectiveValue = effective;
+                    initialized = true;
+                    break;
+                }
             }
         }
         catch
@@ -51,26 +67,49 @@ internal sealed class MessagingConfigurationMonitor : IDisposable
     {
         lock (sync)
         {
-            if (disposed || !initialized) { return; }
-
-            string? requested = configuration[MessagingConfiguration.Key];
-            if (string.Equals(requested, lastObservedValue, StringComparison.Ordinal)) { return; }
-
-            lastObservedValue = requested;
-            int previous = currentEffectiveValue;
-            (ConfigurationChangeStatus status, int? value, string? reason) = MessagingConfiguration.Evaluate(requested);
-            if (value is int effective && effective != previous)
-            {
-                Scheduler.UpdateLimit(effective);
-                currentEffectiveValue = effective;
-            }
-
-            if (callback is not null)
-            {
-                pending.Enqueue(new ConfigurationChangeResult(optionPath, previous, requested,
-                    currentEffectiveValue, status, reason));
-            }
+            if (disposed) { return; }
+            version++;
+            if (!initialized) { return; }
         }
+        // ChangeToken.OnChange rearms only after observation; consumer getters need no Core lock.
+        string? requestedLimit = configuration[MessagingConfiguration.Key];
+        (string? requestedStrategy, bool strategyPresent) = MessagingConfiguration.ReadStrategy(configuration);
+        lock (sync)
+        {
+            if (disposed) { return; }
+            var results = new List<ConfigurationChangeResult>(2);
+            int previous = currentEffectiveValue;
+            SchedulingStrategy previousStrategy = currentStrategy;
+            ObserveLimit(requestedLimit, results);
+            ObserveStrategy(requestedStrategy, strategyPresent, results);
+            if (currentEffectiveValue != previous || currentStrategy != previousStrategy)
+            {
+                Scheduler.UpdateConfiguration(currentEffectiveValue, currentStrategy);
+            }
+            if (callback is not null && results.Count != 0) { pending.Enqueue(results.AsReadOnly()); }
+        }
+    }
+
+    private void ObserveLimit(string? requested, List<ConfigurationChangeResult> results)
+    {
+        if (string.Equals(requested, lastObservedValue, StringComparison.Ordinal)) { return; }
+        lastObservedValue = requested;
+        string previous = MessagingConfiguration.Text(currentEffectiveValue);
+        (ConfigurationChangeStatus status, int? value, string? reason) = MessagingConfiguration.Evaluate(requested);
+        if (value is int effective) { currentEffectiveValue = effective; }
+        results.Add(new ConfigurationChangeResult(optionPath, previous, requested,
+            MessagingConfiguration.Text(currentEffectiveValue), status, reason));
+    }
+
+    private void ObserveStrategy(string? requested, bool present, List<ConfigurationChangeResult> results)
+    {
+        if (present == lastObservedStrategyPresent && string.Equals(requested, lastObservedStrategy, StringComparison.Ordinal)) { return; }
+        lastObservedStrategy = requested;
+        lastObservedStrategyPresent = present;
+        string previous = currentStrategy.ToString();
+        (ConfigurationChangeStatus status, SchedulingStrategy? value, string? reason) = MessagingConfiguration.EvaluateStrategy(requested);
+        if (value is SchedulingStrategy effective) { currentStrategy = effective; }
+        results.Add(new ConfigurationChangeResult(strategyPath, previous, requested, currentStrategy.ToString(), status, reason));
     }
 
     private void Drain()
@@ -83,7 +122,7 @@ internal sealed class MessagingConfigurationMonitor : IDisposable
 
         try
         {
-            while (TryTake(out ConfigurationChangeResult? result))
+            while (TryTake(out IReadOnlyList<ConfigurationChangeResult>? result))
             {
                 MessagingConfiguration.Notify(callback!, result!);
             }
@@ -99,7 +138,7 @@ internal sealed class MessagingConfigurationMonitor : IDisposable
         }
     }
 
-    private bool TryTake(out ConfigurationChangeResult? result)
+    private bool TryTake(out IReadOnlyList<ConfigurationChangeResult>? result)
     {
         lock (sync)
         {

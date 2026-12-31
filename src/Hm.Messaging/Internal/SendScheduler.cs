@@ -1,24 +1,28 @@
 namespace Hm.Messaging.Internal;
 
-/// <summary>Shares capacity and Round Robin admission across logical calls and result types.</summary>
+/// <summary>Shares capacity and configurable admission across logical calls and result types.</summary>
 /// <remarks>Admission reserves capacity under the state lock. One-shot dispatch prevents delegates
-/// from running on UpdateLimit's caller stack, which may hold the configuration monitor lock.
+/// from running on the configuration update's caller stack, which may hold the configuration monitor lock.
 /// Completion order is independent of admission order. Each call captures its originating ExecutionContext;
 /// context-neutral dispatch restores that context outside locks and respects suppressed flow. Faulted
 /// operation tasks contribute all original inner exceptions once; await's representative exception is not
 /// added again. Native context restoration also preserves AsyncLocal isolation across async continuations.</remarks>
-internal sealed class SendScheduler(int initialLimit)
+internal sealed class SendScheduler(int initialLimit, SchedulingStrategy initialStrategy = SchedulingStrategy.RoundRobin)
 {
     private readonly Lock sync = new();
     private readonly LinkedList<Call> ready = new();
+    private readonly LinkedList<Call> calls = new();
+    private SchedulingStrategy strategy = initialStrategy;
+    private bool draining;
     private int occupied;
     private int limit = initialLimit;
 
+    internal SchedulingStrategy Strategy { get { lock (sync) { return strategy; } } }
     internal int Limit { get { lock (sync) { return limit; } } }
     // Includes admitted reservations, even before their asynchronous dispatch begins.
     internal int OccupiedCount { get { lock (sync) { return occupied; } } }
 
-    internal Task<IReadOnlyList<TResult>> ScheduleAsync<TResult>(
+    internal Task<IReadOnlyList<OperationOutcome<TResult>>> ScheduleAsync<TResult>(
         IEnumerable<Func<CancellationToken, Task<TResult>>> operations, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(operations);
@@ -36,34 +40,58 @@ internal sealed class SendScheduler(int initialLimit)
             if (call.Finished) { _ = registration.Unregister(); }
             else if (cancellationToken.IsCancellationRequested) { CancelPending(call); }
             else if (snapshot.Length == 0) { Finish(call); }
-            else { call.Node = ready.AddLast(call); }
+            else { call.ArrivalNode = calls.AddLast(call); call.Node = ready.AddLast(call); }
             Admit();
         }
         return call.Completion.Task;
     }
 
-    internal void UpdateLimit(int value)
+    internal void UpdateConfiguration(int value, SchedulingStrategy schedulingStrategy)
     {
         lock (sync)
         {
             limit = value;
+            if (strategy != schedulingStrategy)
+            {
+                strategy = schedulingStrategy;
+                draining = strategy == SchedulingStrategy.Sequential && occupied != 0;
+            }
             Admit();
         }
     }
 
+    private Call? NextCall()
+    {
+        if (draining)
+        {
+            if (occupied != 0) { return null; }
+            draining = false;
+        }
+        Call? candidate = strategy == SchedulingStrategy.Sequential ? calls.First?.Value : ready.First?.Value;
+        return candidate is not null && candidate.Next < candidate.Count ? candidate : null;
+    }
+
+    private void RemoveReady(Call call)
+    {
+        if (call.Node is not { } node) { return; }
+        ready.Remove(node);
+        call.Node = null;
+    }
+
     private void Admit()
     {
-        while (occupied < limit && ready.First is { } node)
+        while (occupied < limit && NextCall() is { } call)
         {
-            Call call = node.Value;
-            ready.Remove(node);
-            call.Node = null;
+            RemoveReady(call);
             if (call.Token.IsCancellationRequested) { CancelPending(call); continue; }
             int index = call.Next++;
             occupied++;
             call.Active++;
             _ = call.Reserved.Add(index);
-            if (call.Next < call.Count) { call.Node = ready.AddLast(call); }
+            if (call.Next < call.Count)
+            {
+                call.Node = strategy == SchedulingStrategy.Sequential ? ready.AddFirst(call) : ready.AddLast(call);
+            }
             call.Dispatch(index);
         }
     }
@@ -80,9 +108,9 @@ internal sealed class SendScheduler(int initialLimit)
 
     private void CancelPending(Call call)
     {
+        RemoveReady(call);
         call.Cancelled = true;
         call.Next = call.Count;
-        if (call.Node is { } node) { ready.Remove(node); call.Node = null; }
         occupied -= call.Reserved.Count;
         call.Active -= call.Reserved.Count;
         call.Reserved.Clear();
@@ -91,6 +119,8 @@ internal sealed class SendScheduler(int initialLimit)
 
     private static void Finish(Call call)
     {
+        call.Owner.RemoveReady(call);
+        if (call.ArrivalNode is { } node) { call.Owner.calls.Remove(node); call.ArrivalNode = null; }
         call.Finished = true;
         // Unregister never waits for a cancellation callback that needs sync.
         _ = call.Registration.Unregister();
@@ -102,9 +132,9 @@ internal sealed class SendScheduler(int initialLimit)
         internal readonly SendScheduler Owner = owner;
         internal readonly int Count = count;
         internal readonly CancellationToken Token = token;
-        internal readonly List<Exception> Faults = [];
         internal readonly HashSet<int> Reserved = [];
         internal LinkedListNode<Call>? Node;
+        internal LinkedListNode<Call>? ArrivalNode;
         internal CancellationTokenRegistration Registration;
         internal int Next;
         internal int Active;
@@ -117,8 +147,8 @@ internal sealed class SendScheduler(int initialLimit)
     private sealed class Call<TResult>(SendScheduler owner,
         Func<CancellationToken, Task<TResult>>[] operations, ExecutionContext? context, CancellationToken token) : Call(owner, operations.Length, token)
     {
-        private readonly TResult[] results = new TResult[operations.Length];
-        internal readonly TaskCompletionSource<IReadOnlyList<TResult>> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly OperationOutcome<TResult>[] results = new OperationOutcome<TResult>[operations.Length];
+        internal readonly TaskCompletionSource<IReadOnlyList<OperationOutcome<TResult>>> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         internal override void Dispatch(int index)
         {
@@ -149,15 +179,12 @@ internal sealed class SendScheduler(int initialLimit)
             try
             {
                 operation = operations[index](Token);
-                results[index] = await operation.ConfigureAwait(false);
+                results[index] = OperationOutcome<TResult>.Succeeded(await operation.ConfigureAwait(false));
             }
             catch (Exception exception)
             {
-                lock (Owner.sync)
-                {
-                    if (operation is { IsFaulted: true }) { Faults.AddRange(operation.Exception.InnerExceptions); }
-                    else { Faults.Add(exception); }
-                }
+                results[index] = OperationOutcome<TResult>.Failed(operation is { IsFaulted: true }
+                    ? operation.Exception.InnerExceptions : [exception]);
             }
             finally
             {
@@ -177,11 +204,6 @@ internal sealed class SendScheduler(int initialLimit)
             if (Token.IsCancellationRequested || Cancelled)
             {
                 _ = Completion.TrySetCanceled(Token);
-                return;
-            }
-            if (Faults.Count != 0)
-            {
-                _ = Completion.TrySetException(Faults);
                 return;
             }
             _ = Completion.TrySetResult(Array.AsReadOnly(results));

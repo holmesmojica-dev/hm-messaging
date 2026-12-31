@@ -53,7 +53,7 @@ IServiceCollection so external packages can register thread-safe singleton provi
 The first IMessaging resolution validates that at least one provider exists, every identity is non-null, and
 ProviderId values are unique regardless of implementation type. Core does not replace provider identities.
 ProviderInfo snapshots expose only ProviderId, ChannelId, and TransportId. GetProviders is implemented;
-filtering remains consumer LINQ over exact values. Multiple provider instances may share a channel/transport pair.
+discovery extensions filter that snapshot by exact values without caches or additional interface members. Multiple provider instances may share a channel/transport pair.
 
 Native DI owns factory-created singleton resources. Consumers own directly registered instances and supplied
 configuration roots. Independent containers have independent monitors and scheduler capacity. Provider packages
@@ -61,23 +61,42 @@ own transport resources, external-operation timeouts, thread safety, and coopera
 
 ## Configuration state and monitoring
 
-MessagingOptions supplies a default limit of one. The action overload stores a fixed normalized copy and never
-subscribes. The IConfiguration overload reads only the relative MaxConcurrentSends key. Missing or invalid text
+MessagingOptions supplies a default limit of one and RoundRobin strategy. The action overload stores a fixed normalized copy and never
+subscribes. The IConfiguration overload reads relative MaxConcurrentSends and SchedulingStrategy keys. Missing or invalid text
 is rejected; zero normalizes to one, positive int values above 32 normalize to 32, and negatives are rejected.
-Conversion uses invariant integer parsing. Configuration is never rewritten by Core.
+Concurrency conversion uses invariant integer parsing. Initial missing strategy defaults to RoundRobin;
+other strategy input must be a case-insensitive enum member name, never numeric text. Configuration is never rewritten by Core.
+
+Initial strategy validation distinguishes a missing property from a provider-visible key with a null value.
+When the indexer returns null, key presence is checked through IConfiguration.GetChildren with an ordinal,
+case-insensitive comparison. A visible null is rejected at registration and singleton initialization. Child-key
+enumeration stays outside internal locks and participates in the initialization generation check. A provider
+that omits the key and returns null exposes no distinction from absence through IConfiguration; the initial
+default applies in that case. The shared ReadStrategy operation supplies both raw text and observable presence
+to registration, initialization, and runtime monitoring, without inspecting concrete providers.
 
 Registration validates before adding descriptors. Valid initial values are silent; initial normalization can
 notify once with PreviousValue null. A callback failure prevents partial registration. Singleton initialization
-is a separate fail-fast boundary: the monitor subscribes, then reads a fresh silent baseline under synchronization
+is a separate fail-fast boundary: the monitor subscribes, then reads a fresh silent baseline outside internal locks and synchronizes its publication
 before publishing its scheduler. Invalid initialization releases the subscription and throws OptionsValidationException;
 correcting configuration permits a later resolution attempt. No partial monitor or scheduler is cached on failure.
 
-After initialization, reload observation compares raw values ordinally under a lock. The monitor updates the
-scheduler only when the validated and normalized effective concurrency limit differs from the current limit.
-A changed raw value that produces the same effective limit can still notify the consumer without updating the
-scheduler. Invalid changes retain the last valid effective limit and report Rejected. Unchanged raw values do not
-notify. Initialization does not replay earlier changes. State updates precede callbacks, which execute FIFO,
-one at a time outside locks. A blocked callback does not prevent observation of independently delivered reloads.
+After initialization, native change-token observation reads both raw values outside internal locks, then
+compares text ordinally under the state lock before conversion. Strategy comparison also includes the last
+observed presence flag. Introducing a visible null after initial absence therefore reports Rejected while
+retaining the effective strategy; removing that null key is another distinct observation. Identical text and
+presence produce no repeated notice. Each changed property is validated independently;
+invalid or removed properties retain their last valid effective values. Initially absent strategy is monitored.
+Both changed effective values are adopted through one synchronized Scheduler.UpdateConfiguration call, preventing
+admission with an intermediate combination. Unchanged effective state does not update the scheduler. Changed raw
+text can still produce a notification. Initialization checks reload generation before publishing the baseline,
+so a reload during its external reads forces a fresh silent read.
+
+The callback receives one immutable list of immutable results per observed reload, with unchanged properties
+excluded. PreviousValue and EffectiveValue are invariant text; typed state remains internal. Concurrency results
+precede strategy results. State is adopted before notices, including adoption of a strategy with a transition
+still in progress. Callbacks run FIFO, one at a time outside locks; a blocked callback does not prevent observation
+of independently delivered reloads. There is no polling, permanent worker, or additional monitoring framework.
 
 A callback exception is wrapped in MessagingException with CoreErrorCodeCatalog.UnexpectedFailure and the original
 InnerException. Pending notices are discarded without rollback or retries; later changes may recover. Propagation
@@ -111,17 +130,32 @@ starts operations in a context-neutral thread-pool environment. Native context r
 from one another, and context-change notification handlers run outside Core locks. Context capture does not
 deep-copy mutable objects referenced by AsyncLocal values; their ownership remains the consumer's responsibility.
 
-Results retain input-operation order. All original exceptions from a faulted operation task are preserved, including tasks with multiple faults,
-without adding a duplicate of the exception exposed by `await`. Synchronous delegate exceptions are also retained;
-the call drains before reporting its faults, while unrelated calls continue. Requested call cancellation takes
-precedence over ordinary faults. The scheduler creates no messaging-domain errors or results. Cancellation
-registrations are unregistered without waiting under scheduler locks.
+Results retain input-operation order. Each position contains an encapsulated OperationOutcome<TResult>
+with either its successful result or an immutable list of original exceptions. A failed outcome does not expose
+a successful result. Synchronous faults and every original fault from an asynchronous task are preserved once,
+without duplicating await's representative exception. Individual faults never fault the scheduling call or hide
+other successes. Remaining eligible work continues, and capacity is released exactly once. Requested call
+cancellation takes precedence and returns no normal partial collection. The scheduler creates no domain errors
+or results; future Messaging owns domain-specific error conversion. Cancellation registrations are unregistered
+without waiting under scheduler locks.
 
-Limit increases admit additional work; reductions preserve existing reservations and block new admission
-while occupied capacity meets or exceeds the latest limit. One-shot asynchronous dispatch keeps delegates
-off the configuration monitor's update stack. No permanent worker, polling loop, timer, retry, or logging
-service is introduced. Both public `IMessaging.SendAsync` overloads still throw `NotSupportedException`;
-`GetProviders()` remains available. Public routing, sending and cancellation orchestration are deferred.
+### Admission strategies and transitions
+
+RoundRobin retains its pending ready queue and tail requeue behavior. A separate linked list retains the original
+arrival order of unfinished logical calls, including calls whose remaining work is already active. Sequential
+admits only from the oldest unfinished call, using available capacity within that call. It cannot start another
+call while the selected call has active work, even if all its delegates have already been admitted.
+
+Both modes use one shared capacity pool. Limit changes and strategy adoption occur under the same scheduler lock.
+A RoundRobin-to-Sequential transition pauses new admission until all admitted reservations terminate; pending
+calls then resume in original arrival order. Sequential-to-RoundRobin resumes admission immediately, including
+while work remains active. Switching back to RoundRobin during a drain cancels only that transition. Repeated
+updates preserve operations, outcomes, and tokens; the latest valid strategy prevails.
+
+Limit increases admit additional work; reductions retain active reservations until termination and block new
+admission while capacity is occupied. One-shot asynchronous dispatch keeps delegates off the monitor's update
+stack. No permanent worker, polling loop, timer, retry, or logging service is introduced. Public routing, sending,
+and cancellation orchestration are deferred; GetProviders and its metadata extensions remain available.
 
 ## Public sending boundary
 
