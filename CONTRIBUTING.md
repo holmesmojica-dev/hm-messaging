@@ -24,9 +24,21 @@ independent of concrete channels, transports, providers, and logging. Use immuta
 invariants; avoid dependencies or abstractions unrelated to the approved scope.
 
 Keep public XML documentation and consumer examples in English and consistent with the actual API.
-Update the document responsible for the changed behavior: [README](README.md) for consumers,
-[architecture](docs/architecture.md) for internals, [development setup](docs/development-setup.md) for local
-tooling, and [CI quality](docs/ci-quality.md) for pipeline behavior. Keep implementation history and acceptance
+Update the document responsible for the concept:
+
+| Document | Responsibility |
+| --- | --- |
+| [README](README.md) | Overview, source installation, executable Quick Start, and navigation. |
+| [Configuration](docs/configuration.md) | DI registration, options, validation, reloads, notifications, and scheduling settings. |
+| [Providers](docs/providers.md) | Provider responsibilities, payload design, direct sends, registration, and discovery. |
+| [Contracts](docs/contracts.md) | Identifiers, requests, validation/results, error catalogs, exceptions, and invariants. |
+| [Architecture](docs/architecture.md) | Implemented internals, dependency boundaries, synchronization, and lifecycle. |
+| [Development setup](docs/development-setup.md) | Tool prerequisites, local build/validation, tests, and hooks. |
+| [CI quality](docs/ci-quality.md) | Pipelines, analysis, coverage, gates, and repository quality configuration. |
+
+Keep dependency versions in their authoritative project/workflow manifests and link to them rather than
+copying values into guides. Keep examples self-contained and distinguish data construction, direct provider
+calls, and the actual behavior of the registered Core service. Keep implementation history and acceptance
 matrices in the Master Document rather than these guides.
 
 ## Validation and review

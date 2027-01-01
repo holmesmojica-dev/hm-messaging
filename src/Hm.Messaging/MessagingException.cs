@@ -2,15 +2,12 @@ namespace Hm.Messaging;
 
 /// <summary>Associates an HM Messaging failure code with a descriptive message and optional original cause.</summary>
 /// <remarks>
-/// <para>Expected failures belong in returned <see cref="MessageError" /> values. Future orchestration will
-/// wrap unexpected isolated failures in this exception and retain it in <see cref="MessageError.Exception" />;
-/// retaining an exception does not mean it was thrown to the consumer.</para>
-/// <para>Globally invalid requests or critical failures that prevent safe continuation will instead require
-/// throwing this exception. Consumer-requested cancellation remains <see cref="OperationCanceledException" />,
-/// without wrapping. Object construction and configuration retain their applicable standard argument or
-/// configuration exceptions. A consumer configuration-result callback failure is wrapped with
-/// <see cref="CoreErrorCodeCatalog.UnexpectedFailure" /> and its original inner exception.
-/// No sending, catching, or cancellation orchestration is implemented by this type.</para>
+/// <para>Use <see cref="Code" /> for programmatic comparison and InnerException to inspect an original cause.
+/// An exception retained in <see cref="MessageError.Exception" /> is data and is not automatically thrown.</para>
+/// <para>Core wraps consumer configuration-result callback failures with
+/// <see cref="CoreErrorCodeCatalog.UnexpectedFailure" /> and the original inner exception. Object construction
+/// and option validation retain their standard argument and configuration exceptions. This exception type
+/// does not perform validation, sending, catching, or cancellation orchestration.</para>
 /// </remarks>
 /// <example>
 /// <code>

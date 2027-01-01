@@ -11,7 +11,7 @@ namespace Hm.Messaging;
 /// Provider identities are checked later when IMessaging is resolved; at least one provider is required.
 /// Only one Core registration is permitted per service collection. Providers must be registered as
 /// thread-safe singletons through native DI. Discovery is available; both SendAsync overloads currently
-/// throw <see cref="NotSupportedException" /> until sending orchestration is implemented.</remarks>
+/// throw <see cref="NotSupportedException" /> and do not invoke providers.</remarks>
 public static class MessagingServiceCollectionExtensions
 {
     /// <summary>Registers Core with a fixed concurrency limit of one, RoundRobin admission, and no configuration subscription.</summary>
@@ -114,7 +114,7 @@ public static class MessagingServiceCollectionExtensions
     /// Consumers must handle their own callback exceptions; a catch around registration does not catch later failures.</para>
     /// <para>Disposal unsubscribes and discards pending notices without waiting for a callback already claimed
     /// for execution, which may finish afterwards. No later callbacks or configuration updates are admitted. Internal scheduling supports RoundRobin and Sequential
-    /// admission, dynamic strategy transitions, and per-call cancellation; public send orchestration and provider routing remain deferred.</para>
+    /// admission, dynamic strategy transitions, and per-call cancellation; the registered Core service does not execute public sending or provider routing.</para>
     /// </remarks>
     /// <example>
     /// <code>
